@@ -98,12 +98,16 @@ function windowLabel(hours) {
   return `${hours}h`;
 }
 
+let loadSeq = 0;
+
 function setStatus(text, kind = "ok") {
   $("statusText").textContent = text;
   const dot = $("statusDot");
   dot.classList.toggle("is-loading", kind === "loading");
   dot.classList.toggle("is-error", kind === "error");
-  $("refreshBtn").classList.toggle("is-loading", kind === "loading");
+  const btn = $("refreshBtn");
+  btn.classList.toggle("is-loading", kind === "loading");
+  btn.disabled = kind === "loading";
 }
 
 function setError(msg) {
@@ -149,6 +153,7 @@ function renderTokenSwitcher() {
 }
 
 async function loadAndRender({ forceRefresh = false } = {}) {
+  const mySeq = ++loadSeq;
   const token = currentToken();
   syncHash();
   $("tokenSubtitle").textContent = token.subtitle || "Flujos DeFi on-chain";
@@ -164,11 +169,13 @@ async function loadAndRender({ forceRefresh = false } = {}) {
   try {
     const snapshot = await loadTokenSnapshot(token, state.hours, {
       forceRefresh,
-      onStatus: (msg) => setStatus(msg, "loading"),
+      onStatus: (msg) => {
+        if (mySeq === loadSeq) setStatus(msg, "loading");
+      },
     });
 
-    // Guard against stale async responses if user switched token mid-flight
-    if (token.id !== state.tokenId || snapshot.hours !== state.hours) return;
+    // Guard against stale async responses if user switched token/window or clicked refresh again
+    if (mySeq !== loadSeq || token.id !== state.tokenId || snapshot.hours !== state.hours) return;
 
     state.snapshot = snapshot;
     state.collapsed = collapseTransfersToFlows(snapshot.transfers, {
@@ -191,11 +198,12 @@ async function loadAndRender({ forceRefresh = false } = {}) {
 
     renderAll();
   } catch (err) {
+    if (mySeq !== loadSeq) return;
     console.error(err);
     setStatus("Error al consultar Ethereum RPC", "error");
     setError(`No se pudieron cargar los datos on-chain: ${err?.message || err}. Probá actualizar en unos segundos.`);
   } finally {
-    state.loading = false;
+    if (mySeq === loadSeq) state.loading = false;
   }
 }
 
