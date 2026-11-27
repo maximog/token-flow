@@ -10,6 +10,14 @@ export const CHAIN = {
   explorer: "https://etherscan.io",
 };
 
+export const APYX_CONTRACTS = {
+  apxUSD: "0x98a878b1cd98131b271883b390f68d2c90674665",
+  apyUSD: "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a",
+  usdc: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+  redemptionDesk: "0xe6f8ad24367c1038ad1ce15af72a62408ba33c46", // Safe operativo que recibe apxUSD y paga USDC
+  treasuryBurnSafe: "0xf9862efc1704ac05e687f66e5cd8c130e5663ce2", // Safe que ejecuta quemas periódicas de apxUSD
+};
+
 export const TOKENS = {
   apyUSD: {
     id: "apyUSD",
@@ -42,6 +50,7 @@ export const TOKENS = {
     accent: "#f43f5e",
     trackedHolders: [
       "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a", // apyUSD Vault
+      "0xe6f8ad24367c1038ad1ce15af72a62408ba33c46", // Apyx Redemption Desk (apxUSD -> USDC)
       "0x9bf51f33955ec70f87c4b5c49441815589043237", // UnlockReceipt
       "0x17122d869d981d184118b301313bcd157c79871e", // CommitToken
       "0x0e9ca42bc60be25f9a67f52173067cc0bb405bb5", // CCIP LockReleaseTokenPool (apxUSD)
@@ -61,6 +70,7 @@ export const TOKENS = {
 export const BUCKETS = {
   mint_burn: { id: "mint_burn", label: "Mint / Burn", shortLabel: "Mint/Burn", color: "#a78bfa", category: "protocol" },
   apyx_vault: { id: "apyx_vault", label: "Vault apyUSD", shortLabel: "Vault apyUSD", color: "#38bdf8", category: "protocol" },
+  redemption_desk: { id: "redemption_desk", label: "Redemption Desk (USDC)", shortLabel: "Redemption Desk", color: "#fb7185", category: "protocol" },
   unlock: { id: "unlock", label: "Unlock / Cooldown", shortLabel: "Unlock", color: "#f59e0b", category: "protocol" },
   dex_curve: { id: "dex_curve", label: "Curve DEX", shortLabel: "Curve", color: "#22c55e", category: "dex" },
   dex_uni: { id: "dex_uni", label: "Uniswap / V3 DEX", shortLabel: "Uniswap/V3", color: "#ec4899", category: "dex" },
@@ -306,12 +316,12 @@ export const KNOWN_ENTITIES = {
     passthrough: true,
   },
 
-  // Notable Safe multisigs observed in top holders
+  // Apyx Redemption Desk & Treasury Safes
   "0xe6f8ad24367c1038ad1ce15af72a62408ba33c46": {
-    label: "Safe 0xe6f8…3c46",
-    bucket: "wallets",
-    role: "safe",
-    kind: "Safe",
+    label: "Apyx Redemption Desk (USDC)",
+    bucket: "redemption_desk",
+    role: "redemption_desk",
+    kind: "Redención",
   },
   "0x7860c40ea085a2b4c275900def5f894570b452d1": {
     label: "Safe 0x7860…52d1",
@@ -320,10 +330,10 @@ export const KNOWN_ENTITIES = {
     kind: "Safe",
   },
   "0xf9862efc1704ac05e687f66e5cd8c130e5663ce2": {
-    label: "Safe 0xf986…3ce2",
+    label: "Apyx Treasury / Burn Safe",
     bucket: "wallets",
     role: "safe",
-    kind: "Safe",
+    kind: "Tesorería",
   },
   "0x55858ec09b82ee2d43fa0d33472242a1a9aa2ee2": {
     label: "Safe 0x5585…2ee2",

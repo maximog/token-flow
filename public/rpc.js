@@ -1,7 +1,8 @@
 // Keyless on-chain data fetcher: Ethereum public RPCs + Blockscout Top Holders + DexScreener + Pendle.
 // Zero API keys, zero backend required, with smart caching and chunked eth_getLogs.
 
-import { CHAIN, inferEntityFromBlockscout } from "./registry.js";
+import { CHAIN, APYX_CONTRACTS, inferEntityFromBlockscout } from "./registry.js";
+import { ZERO_ADDRESS } from "./format.js";
 
 const RPC_ENDPOINTS = [
   "https://ethereum-rpc.publicnode.com",
@@ -452,3 +453,113 @@ export async function loadTokenSnapshot(token, hours = 24, { forceRefresh = fals
   memoryCache.set(cacheKey, { fetchedAt: Date.now(), data });
   return data;
 }
+
+const redemptionCache = { data: null, fetchedAt: 0 };
+
+function parseBlockscoutTransfer(item, decimals) {
+  const ts = item.timestamp ? Math.floor(Date.parse(item.timestamp) / 1000) : 0;
+  let amount = 0;
+  try {
+    const raw = BigInt(item.total?.value || "0");
+    const scale = BigInt(Math.max(0, decimals - 6));
+    amount = decimals <= 6 ? Number(raw) / 10 ** decimals : Number(raw / 10n ** scale) / 1e6;
+  } catch {
+    amount = 0;
+  }
+  return {
+    txHash: item.transaction_hash || "",
+    timestamp: ts,
+    from: String(item.from?.hash || "").toLowerCase(),
+    to: String(item.to?.hash || "").toLowerCase(),
+    amount,
+  };
+}
+
+/**
+ * Load primary apxUSD -> USDC redemption desk data:
+ * - Live on-chain apxUSD & USDC balances of the Redemption Desk Safe (0xe6f8...)
+ * - Recent apxUSD deposits IN and USDC payouts OUT from Blockscout
+ * - Recent periodic apxUSD burns executed by the Treasury Safe (0xf986...)
+ */
+export async function loadApxRedemptions({ forceRefresh = false } = {}) {
+  if (!forceRefresh && redemptionCache.data && Date.now() - redemptionCache.fetchedAt < CACHE_TTL_MS) {
+    return redemptionCache.data;
+  }
+
+  const desk = APYX_CONTRACTS.redemptionDesk;
+  const treasury = APYX_CONTRACTS.treasuryBurnSafe;
+  const apx = APYX_CONTRACTS.apxUSD;
+  const usdc = APYX_CONTRACTS.usdc;
+  const fetchOpts = forceRefresh ? { cache: "no-store" } : {};
+
+  const [balancesHex, deskApxRes, deskUsdcRes, treasuryApxRes] = await Promise.all([
+    rpcBatch([
+      { method: "eth_call", params: [{ to: apx, data: encodeBalanceOf(desk) }, "latest"] },
+      { method: "eth_call", params: [{ to: usdc, data: encodeBalanceOf(desk) }, "latest"] },
+    ]).catch(() => []),
+    fetch(`https://eth.blockscout.com/api/v2/addresses/${desk}/token-transfers?token=${apx}`, fetchOpts)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetch(`https://eth.blockscout.com/api/v2/addresses/${desk}/token-transfers?token=${usdc}`, fetchOpts)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetch(`https://eth.blockscout.com/api/v2/addresses/${treasury}/token-transfers?token=${apx}`, fetchOpts)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+  ]);
+
+  const prev = redemptionCache.data;
+  const deskApxBalance =
+    typeof balancesHex[0] === "string" && balancesHex[0].startsWith("0x")
+      ? hexToNumber(balancesHex[0], 18)
+      : prev?.deskApxBalance ?? 0;
+  const deskUsdcBalance =
+    typeof balancesHex[1] === "string" && balancesHex[1].startsWith("0x")
+      ? hexToNumber(balancesHex[1], 6)
+      : prev?.deskUsdcBalance ?? 0;
+
+  // Fetch a second page of USDC payouts if available so 30d apxUSD deposits pair completely
+  let deskUsdcItems = deskUsdcRes?.items ? [...deskUsdcRes.items] : null;
+  if (deskUsdcItems && deskUsdcRes?.next_page_params) {
+    const qs = new URLSearchParams({ token: usdc, ...deskUsdcRes.next_page_params }).toString();
+    const page2 = await fetch(`https://eth.blockscout.com/api/v2/addresses/${desk}/token-transfers?${qs}`, fetchOpts)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (page2?.items?.length) deskUsdcItems.push(...page2.items);
+  }
+
+  const apxIn = deskApxRes?.items
+    ? deskApxRes.items
+        .map((i) => parseBlockscoutTransfer(i, 18))
+        .filter((t) => t.to === desk && t.amount > 0)
+    : prev?.apxIn || [];
+
+  const usdcOut = deskUsdcItems
+    ? deskUsdcItems
+        .map((i) => parseBlockscoutTransfer(i, 6))
+        .filter((t) => t.from === desk && t.amount > 0)
+    : prev?.usdcOut || [];
+
+  const recentBurns = treasuryApxRes?.items
+    ? treasuryApxRes.items
+        .map((i) => parseBlockscoutTransfer(i, 18))
+        .filter((t) => t.to === ZERO_ADDRESS && t.amount >= 100_000)
+        .slice(0, 6)
+    : prev?.recentBurns || [];
+
+  const data = {
+    deskAddress: desk,
+    treasuryAddress: treasury,
+    deskApxBalance,
+    deskUsdcBalance,
+    apxIn,
+    usdcOut,
+    recentBurns,
+    fetchedAt: Date.now(),
+  };
+
+  redemptionCache.data = data;
+  redemptionCache.fetchedAt = Date.now();
+  return data;
+}
+

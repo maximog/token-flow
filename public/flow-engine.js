@@ -12,6 +12,8 @@ export const ACTION_META = {
   dex_arb: { label: "Arbitraje DEX", group: "dex", tone: "neutral", color: "#a855f7" },
   mint: { label: "Mint / Emisión", group: "protocol", tone: "bull", color: "#a78bfa" },
   burn: { label: "Burn / Redención", group: "protocol", tone: "bear", color: "#f97316" },
+  redemption_usdc: { label: "Redención → USDC", group: "protocol", tone: "bear", color: "#fb7185" },
+  redemption_desk_out: { label: "Salida Redemption Desk", group: "protocol", tone: "neutral", color: "#fda4af" },
   stake: { label: "Stake → apyUSD", group: "protocol", tone: "bull", color: "#38bdf8" },
   unstake: { label: "Salida Vault", group: "protocol", tone: "bear", color: "#f59e0b" },
   unlock: { label: "Unlock (Cooldown)", group: "protocol", tone: "bear", color: "#f59e0b" },
@@ -46,7 +48,9 @@ export function classifyFlow(fromEntity, toEntity, tokenId = "") {
     return { action: "burn", label: ACTION_META.burn.label };
   }
 
-  // 2. Apyx Vault & UnlockReceipt flows (especially for apxUSD)
+  // 2. Apyx Redemption Desk (apxUSD -> USDC) & Vault/Unlock flows
+  if (tb === "redemption_desk") return { action: "redemption_usdc", label: ACTION_META.redemption_usdc.label };
+  if (fb === "redemption_desk") return { action: "redemption_desk_out", label: ACTION_META.redemption_desk_out.label };
   if (tb === "apyx_vault") return { action: "stake", label: ACTION_META.stake.label };
   if (fb === "apyx_vault" && tb === "unlock") return { action: "unlock", label: "Inicio Unlock (Vault)" };
   if (tb === "unlock") return { action: "unlock", label: ACTION_META.unlock.label };
@@ -630,3 +634,140 @@ export function buildSupplyDistribution({
     topHolders: enrichedHolders.slice(0, 30),
   };
 }
+
+/**
+ * Pair apxUSD deposits into Apyx Redemption Desk (0xe6f8...) with their matching USDC payouts
+ * sent back to the same counterparty.
+ *
+ * @param {Object} params
+ * @param {Array<{txHash:string, timestamp:number, from:string, amount:number}>} params.apxIn
+ * @param {Array<{txHash:string, timestamp:number, to:string, amount:number}>} params.usdcOut
+ * @param {number} [params.minApx=250000]
+ * @param {number} [params.maxLagSec=172800] Max 48h window between apxUSD sent and USDC payout
+ * @param {number} [params.nowSec]
+ */
+export function pairApxUsdcRedemptions({
+  apxIn = [],
+  usdcOut = [],
+  minApx = 250_000,
+  maxLagSec = 48 * 3600,
+  nowSec = Math.floor(Date.now() / 1000),
+} = {}) {
+  // Sort chronologically ascending so multiple redemptions by the same address match FIFO
+  const deposits = apxIn
+    .filter((d) => Number.isFinite(d.amount) && d.amount >= minApx)
+    .map((d) => ({
+      txHash: d.txHash,
+      timestamp: Number(d.timestamp) || 0,
+      redeemer: String(d.from || "").toLowerCase(),
+      apxAmount: Number(d.amount),
+    }))
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  const payouts = usdcOut
+    .filter((p) => Number.isFinite(p.amount) && p.amount > 0)
+    .map((p, idx) => ({
+      id: idx,
+      txHash: p.txHash,
+      timestamp: Number(p.timestamp) || 0,
+      recipient: String(p.to || "").toLowerCase(),
+      usdcAmount: Number(p.amount),
+    }))
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  const usedPayoutIds = new Set();
+  const items = [];
+
+  for (const dep of deposits) {
+    // Match earliest unused USDC payout to same address within [-120s, +maxLagSec] and plausible redemption rate [0.80, 1.05]
+    let best = null;
+    for (const pay of payouts) {
+      if (usedPayoutIds.has(pay.id)) continue;
+      if (pay.recipient !== dep.redeemer) continue;
+      const lag = pay.timestamp - dep.timestamp;
+      if (lag < -120 || lag > maxLagSec) continue;
+      const ratio = pay.usdcAmount / dep.apxAmount;
+      if (ratio < 0.8 || ratio > 1.05) continue;
+      best = { pay, lag: Math.max(0, lag), ratio };
+      break;
+    }
+
+    if (best) {
+      usedPayoutIds.add(best.pay.id);
+      items.push({
+        redeemer: dep.redeemer,
+        apxTxHash: dep.txHash,
+        apxTimestamp: dep.timestamp,
+        apxAmount: dep.apxAmount,
+        usdcTxHash: best.pay.txHash,
+        usdcTimestamp: best.pay.timestamp,
+        usdcAmount: best.pay.usdcAmount,
+        rate: best.ratio,
+        discountPct: (1 - best.ratio) * 100,
+        lagSec: best.lag,
+        status: "settled",
+      });
+    } else {
+      const isRecent = nowSec - dep.timestamp <= maxLagSec;
+      items.push({
+        redeemer: dep.redeemer,
+        apxTxHash: dep.txHash,
+        apxTimestamp: dep.timestamp,
+        apxAmount: dep.apxAmount,
+        usdcTxHash: null,
+        usdcTimestamp: null,
+        usdcAmount: null,
+        rate: null,
+        discountPct: null,
+        lagSec: null,
+        status: isRecent ? "pending" : "unmatched",
+      });
+    }
+  }
+
+  // Return newest first for UI display
+  items.sort((a, b) => b.apxTimestamp - a.apxTimestamp);
+
+  const cutoff7d = nowSec - 7 * 86400;
+  const cutoff30d = nowSec - 30 * 86400;
+  let totalApx7d = 0;
+  let totalApx30d = 0;
+  let totalApxAll = 0;
+  let settledApx = 0;
+  let settledUsdc = 0;
+  let pendingCount = 0;
+  let pendingApx = 0;
+
+  for (const it of items) {
+    totalApxAll += it.apxAmount;
+    if (it.apxTimestamp >= cutoff7d) totalApx7d += it.apxAmount;
+    if (it.apxTimestamp >= cutoff30d) totalApx30d += it.apxAmount;
+    if (it.status === "settled") {
+      settledApx += it.apxAmount;
+      settledUsdc += it.usdcAmount;
+    } else if (it.status === "pending") {
+      pendingCount++;
+      pendingApx += it.apxAmount;
+    }
+  }
+
+  const latestSettled = items.find((i) => i.status === "settled") || null;
+
+  return {
+    items,
+    summary: {
+      count: items.length,
+      totalApx7d,
+      totalApx30d,
+      totalApxAll,
+      settledUsdc,
+      avgRate: settledApx > 0 ? settledUsdc / settledApx : null,
+      latestRate: latestSettled ? latestSettled.rate : null,
+      latestDiscountPct: latestSettled ? latestSettled.discountPct : null,
+      latestTimestamp: latestSettled ? latestSettled.usdcTimestamp : null,
+      pendingCount,
+      pendingApx,
+    },
+  };
+}
+

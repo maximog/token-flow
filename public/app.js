@@ -8,8 +8,9 @@ import {
   computeKpis,
   buildTimelineBuckets,
   buildSupplyDistribution,
+  pairApxUsdcRedemptions,
 } from "./flow-engine.js";
-import { loadTokenSnapshot, fetchCustomTokenMeta } from "./rpc.js";
+import { loadTokenSnapshot, fetchCustomTokenMeta, loadApxRedemptions } from "./rpc.js";
 import { renderSankey } from "./sankey.js";
 import { renderTimeline } from "./timeline.js";
 import {
@@ -40,6 +41,8 @@ const state = {
   search: "",
   sortBy: "time",
   showLimit: 100,
+  redemptionMinApx: 250_000,
+  redemptionsData: null,
   loading: false,
   snapshot: null,
   collapsed: null,
@@ -167,17 +170,25 @@ async function loadAndRender({ forceRefresh = false } = {}) {
   setStatus(`Consultando ${token.symbol} (${windowLabel(state.hours)})…`, "loading");
 
   try {
-    const snapshot = await loadTokenSnapshot(token, state.hours, {
-      forceRefresh,
-      onStatus: (msg) => {
-        if (mySeq === loadSeq) setStatus(msg, "loading");
-      },
-    });
+    const [snapshot, redemptions] = await Promise.all([
+      loadTokenSnapshot(token, state.hours, {
+        forceRefresh,
+        onStatus: (msg) => {
+          if (mySeq === loadSeq) setStatus(msg, "loading");
+        },
+      }),
+      token.id === "apxUSD"
+        ? loadApxRedemptions({ forceRefresh }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
 
     // Guard against stale async responses if user switched token/window or clicked refresh again
     if (mySeq !== loadSeq || token.id !== state.tokenId || snapshot.hours !== state.hours) return;
 
     state.snapshot = snapshot;
+    if (token.id === "apxUSD" && redemptions) {
+      state.redemptionsData = redemptions;
+    }
     state.collapsed = collapseTransfersToFlows(snapshot.transfers, {
       priceUsd: snapshot.priceUsd,
       tokenId: token.id,
@@ -289,6 +300,7 @@ function renderAll() {
 
   renderMovesTable(tableFlows, token);
   renderHoldersTable(supply.topHolders, token);
+  renderRedemptionsPanel(token);
 
   $("movesCount").textContent = String(tableFlows.length);
   $("holdersCount").textContent = String(supply.topHolders.length);
@@ -508,6 +520,120 @@ function renderHoldersTable(holders, token) {
     .join("");
 }
 
+function formatLag(sec) {
+  if (!Number.isFinite(sec)) return "—";
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.round(sec / 60)}m`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function renderRedemptionsPanel(token) {
+  const sec = $("redemptionsSection");
+  if (token.id !== "apxUSD") {
+    sec.hidden = true;
+    return;
+  }
+  sec.hidden = false;
+
+  const data = state.redemptionsData;
+  const tbody = $("redemptionsBody");
+  const burnsStrip = $("burnsStrip");
+
+  if (!data) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No se pudieron cargar las redenciones primarias. Probá actualizar.</td></tr>`;
+    burnsStrip.hidden = true;
+    return;
+  }
+
+  const paired = pairApxUsdcRedemptions({
+    apxIn: data.apxIn,
+    usdcOut: data.usdcOut,
+    minApx: state.redemptionMinApx,
+  });
+  const s = paired.summary;
+
+  $("redKpi7d").textContent = formatCompactTokens(s.totalApx7d, "apxUSD");
+  $("redKpi30d").textContent = `30d: ${formatCompactTokens(s.totalApx30d, "apxUSD")} (${s.count} ops)`;
+
+  if (Number.isFinite(s.latestRate)) {
+    $("redKpiRate").textContent = `${s.latestRate.toFixed(4)} USDC`;
+    const disc = s.latestDiscountPct;
+    $("redKpiDiscount").innerHTML =
+      `Descuento: <strong class="${disc > 0 ? "c-bear" : "c-bull"}">${disc > 0 ? "−" : "+"}${Math.abs(disc).toFixed(2)}%</strong> · ${formatRelativeTime(s.latestTimestamp)}`;
+  } else {
+    $("redKpiRate").textContent = "—";
+    $("redKpiDiscount").textContent = "Sin liquidaciones emparejadas";
+  }
+
+  $("redKpiDeskApx").textContent = formatCompactTokens(data.deskApxBalance, "apxUSD");
+  $("redKpiDeskApx").title = formatExactTokens(data.deskApxBalance, "apxUSD");
+  $("redKpiDeskUsdc").textContent = `USDC disponible: ${formatCompactUsd(data.deskUsdcBalance)}`;
+
+  const lastBurn = data.recentBurns?.[0];
+  if (lastBurn) {
+    $("redKpiBurn").textContent = formatCompactTokens(lastBurn.amount, "apxUSD");
+    $("redKpiBurnSub").innerHTML = `<a class="inline-link" href="${CHAIN.explorer}/tx/${lastBurn.txHash}" target="_blank" rel="noopener">${formatTimestampArg(lastBurn.timestamp)} ↗</a>`;
+  } else {
+    $("redKpiBurn").textContent = "—";
+    $("redKpiBurnSub").textContent = "Sin quemas recientes";
+  }
+
+  if (!paired.items.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No se encontraron redenciones ≥ ${formatCompactTokens(state.redemptionMinApx, "apxUSD")} en el historial reciente.</td></tr>`;
+  } else {
+    tbody.innerHTML = paired.items
+      .slice(0, 25)
+      .map((r) => {
+        const usdcCell =
+          r.status === "settled"
+            ? `<a class="tx-link" href="${CHAIN.explorer}/tx/${r.usdcTxHash}" target="_blank" rel="noopener" title="${formatExactUsd(r.usdcAmount)}"><strong>${formatCompactUsd(r.usdcAmount)}</strong> ↗</a>`
+            : r.status === "pending"
+              ? `<span class="status-pending">Pendiente pago</span>`
+              : `<span class="c-muted" title="Sin pago USDC emparejado en el desk (posible liquidación off-chain o en otra tx)">Sin par USDC</span>`;
+        const rateCell = Number.isFinite(r.rate) ? `${r.rate.toFixed(4)}` : "—";
+        const discCell = Number.isFinite(r.discountPct)
+          ? `<span class="${r.discountPct > 0 ? "c-bear" : "c-bull"}">${r.discountPct > 0 ? "−" : "+"}${Math.abs(r.discountPct).toFixed(2)}%</span>`
+          : "—";
+        return `
+          <tr>
+            <td title="${formatTimestampArg(r.apxTimestamp)}">
+              <div>${formatRelativeTime(r.apxTimestamp)}</div>
+              <span class="entity-sub">${formatTimestampArg(r.apxTimestamp)}</span>
+            </td>
+            <td>
+              <a class="entity-link" href="${CHAIN.explorer}/address/${r.redeemer}" target="_blank" rel="noopener">
+                <span>${shortAddr(r.redeemer)}<span class="entity-sub">${r.redeemer}</span></span>
+              </a>
+            </td>
+            <td class="num">
+              <a class="tx-link" href="${CHAIN.explorer}/tx/${r.apxTxHash}" target="_blank" rel="noopener" title="${formatExactTokens(r.apxAmount, "apxUSD")}">${formatCompactTokens(r.apxAmount, "apxUSD")} ↗</a>
+            </td>
+            <td class="num">${usdcCell}</td>
+            <td class="num">${rateCell}</td>
+            <td class="num">${discCell}</td>
+            <td class="num c-muted">${formatLag(r.lagSec)}</td>
+          </tr>`;
+      })
+      .join("");
+  }
+
+  if (data.recentBurns?.length) {
+    burnsStrip.hidden = false;
+    burnsStrip.innerHTML =
+      `<span>Quemas periódicas (Treasury Safe):</span>` +
+      data.recentBurns
+        .map(
+          (b) =>
+            `<a class="burn-chip" href="${CHAIN.explorer}/tx/${b.txHash}" target="_blank" rel="noopener" title="${formatExactTokens(b.amount, "apxUSD")} · ${formatTimestampArg(b.timestamp)}">🔥 ${formatCompactTokens(b.amount)} (${formatTimestampArg(b.timestamp).slice(0, 5)}) ↗</a>`
+        )
+        .join("");
+  } else {
+    burnsStrip.hidden = true;
+  }
+}
+
 /* Custom ERC-20 Modal */
 function openCustomModal() {
   $("customModalError").hidden = true;
@@ -551,6 +677,16 @@ function bindEvents() {
   $("defiOnlyToggle").addEventListener("change", (e) => {
     state.defiOnly = e.target.checked;
     renderAll();
+  });
+
+  $("redemptionMinGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-min-apx]");
+    if (!btn) return;
+    state.redemptionMinApx = Number(btn.dataset.minApx);
+    $("redemptionMinGroup")
+      .querySelectorAll(".pill")
+      .forEach((p) => p.classList.toggle("is-active", Number(p.dataset.minApx) === state.redemptionMinApx));
+    renderRedemptionsPanel(currentToken());
   });
 
   $("clearFilterBtn").addEventListener("click", () => {
