@@ -166,6 +166,69 @@
       </div>
     </section>
 
+    <!-- Row 3.5: Primary apxUSD -> USDC Redemptions (Apyx Redemption Desk) -->
+    <section class="panel" id="redemptionsSection" hidden>
+      <div class="panel-head panel-head-wrap">
+        <div>
+          <h2>Redenciones Primarias <span class="h2-token">apxUSD → USDC</span></h2>
+          <p class="panel-sub">
+            Emparejamiento on-chain de envíos de <code>apxUSD</code> al Safe operativo
+            <a id="deskExplorerLink" class="inline-link" href="https://etherscan.io/address/0xe6f8ad24367c1038ad1ce15af72a62408ba33c46" target="_blank" rel="noopener">Apyx Redemption Desk (0xe6f8…3c46) ↗</a>
+            con los pagos de <code>USDC</code> devueltos al mismo redentor.
+          </p>
+        </div>
+
+        <div class="flow-controls">
+          <div class="pill-group" id="redemptionMinGroup">
+            <button type="button" class="pill is-active" data-min-apx="250000" title="Mínimo oficial de redención primaria">≥ 250k apxUSD</button>
+            <button type="button" class="pill" data-min-apx="50000" title="Incluir tramos menores operados por el desk">Todas (≥ 50k)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="redemption-kpis">
+        <div class="mini-kpi">
+          <span class="mini-kpi-label">Redimido (7d)</span>
+          <strong class="mini-kpi-val" id="redKpi7d">—</strong>
+          <span class="mini-kpi-sub" id="redKpi30d">30d: —</span>
+        </div>
+        <div class="mini-kpi">
+          <span class="mini-kpi-label">Última tasa efectiva</span>
+          <strong class="mini-kpi-val" id="redKpiRate">—</strong>
+          <span class="mini-kpi-sub" id="redKpiDiscount">—</span>
+        </div>
+        <div class="mini-kpi">
+          <span class="mini-kpi-label">En Redemption Desk hoy</span>
+          <strong class="mini-kpi-val" id="redKpiDeskApx">—</strong>
+          <span class="mini-kpi-sub" id="redKpiDeskUsdc">USDC disponible: —</span>
+        </div>
+        <div class="mini-kpi">
+          <span class="mini-kpi-label">Última quema (Burn)</span>
+          <strong class="mini-kpi-val" id="redKpiBurn">—</strong>
+          <span class="mini-kpi-sub" id="redKpiBurnSub">—</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Hora (ART)</th>
+              <th>Redentor</th>
+              <th class="num">apxUSD enviados</th>
+              <th class="num">USDC recibidos</th>
+              <th class="num">Tasa efectiva</th>
+              <th class="num">Descuento</th>
+              <th class="num">Demora</th>
+            </tr>
+          </thead>
+          <tbody id="redemptionsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="burns-strip" id="burnsStrip" hidden></div>
+    </section>
+
     <!-- Row 4: Whale Movements Tape & Top Positions -->
     <section class="panel" id="detailSection">
       <div class="detail-tabs">

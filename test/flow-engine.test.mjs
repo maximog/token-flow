@@ -8,6 +8,7 @@ import {
   computeKpis,
   buildTimelineBuckets,
   buildSupplyDistribution,
+  pairApxUsdcRedemptions,
 } from "../public/flow-engine.js";
 import {
   ZERO_ADDRESS,
@@ -183,4 +184,51 @@ test("filterFlows, computeKpis, buildTimelineBuckets, and format helpers work on
   assert.equal(formatCompactUsd(1_450_000, { signed: true }), "+$1.45M");
   assert.equal(formatPct(0.0002), "<0.1%");
   assert.match(formatTimestampArg(1700000100), /ART$/);
+});
+
+test("pairApxUsdcRedemptions pairs apxUSD deposits with USDC payouts FIFO, respects minApx, and flags pending", () => {
+  const now = 1_795_800_000;
+  const RED_DESK = "0xe6f8ad24367c1038ad1ce15af72a62408ba33c46";
+
+  // Verify flow classification for Redemption Desk
+  const { flows } = collapseTransfersToFlows(
+    [{ txHash: "0xred", blockNumber: 1, timestamp: now - 300, from: WALLET_A, to: RED_DESK, amount: 1_200_000 }],
+    { priceUsd: 1, tokenId: "apxUSD" }
+  );
+  assert.equal(flows[0].action, "redemption_usdc");
+  assert.equal(flows[0].toBucket, "redemption_desk");
+
+  const paired = pairApxUsdcRedemptions({
+    minApx: 250_000,
+    nowSec: now,
+    apxIn: [
+      { txHash: "0xsmall", timestamp: now - 5000, from: WALLET_A, amount: 100_000 }, // filtered (<250k)
+      { txHash: "0xa1", timestamp: now - 3600, from: WALLET_A, amount: 1_790_000 },
+      { txHash: "0xb1", timestamp: now - 3500, from: WALLET_B, amount: 639_000 },
+      { txHash: "0xa2", timestamp: now - 1800, from: WALLET_A, amount: 1_200_000 },
+      { txHash: "0xpend", timestamp: now - 120, from: WALLET_B, amount: 300_000 }, // no USDC payout yet
+    ],
+    usdcOut: [
+      { txHash: "0xu1", timestamp: now - 3250, to: WALLET_A, amount: 1_769_236 }, // matches 0xa1 (0.9884)
+      { txHash: "0xu2", timestamp: now - 3080, to: WALLET_B, amount: 631_587 }, // matches 0xb1 (0.9884)
+      { txHash: "0xu3", timestamp: now - 1620, to: WALLET_A, amount: 1_186_800 }, // matches 0xa2 (0.9890)
+    ],
+  });
+
+  assert.equal(paired.items.length, 4); // 100k excluded
+  assert.equal(paired.items[0].apxTxHash, "0xpend");
+  assert.equal(paired.items[0].status, "pending");
+
+  const a2 = paired.items.find((i) => i.apxTxHash === "0xa2");
+  assert.equal(a2.status, "settled");
+  assert.equal(a2.usdcTxHash, "0xu3");
+  assert.ok(Math.abs(a2.rate - 0.989) < 1e-4);
+  assert.equal(a2.lagSec, 180);
+
+  const a1 = paired.items.find((i) => i.apxTxHash === "0xa1");
+  assert.equal(a1.usdcTxHash, "0xu1");
+
+  assert.equal(paired.summary.pendingCount, 1);
+  assert.equal(paired.summary.totalApx7d, 3_929_000);
+  assert.ok(Math.abs(paired.summary.latestRate - 0.989) < 1e-4);
 });
