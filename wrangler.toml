@@ -1,0 +1,8 @@
+name = "token-flow"
+main = "dist/worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[observability]
+enabled = true
+head_sampling_rate = 1

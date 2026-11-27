@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "node scripts/dev-server.mjs",
     "test": "node --test test/*.test.mjs",
-    "build": "node scripts/build-worker.mjs"
+    "build": "node scripts/build-worker.mjs",
+    "deploy": "npm run build && npx -y wrangler@3 deploy"
   },
   "engines": {
     "node": ">=20"
