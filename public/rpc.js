@@ -16,6 +16,7 @@ const CACHE_TTL_MS = 120_000; // 2 min in-memory cache
 
 let activeRpcIdx = 0;
 const memoryCache = new Map();
+const enrichmentCache = new Map(); // Keeps last known Blockscout/DexScreener/Pendle labels & holder addresses per token
 
 async function rpcFetch(payload) {
   let lastErr;
@@ -27,6 +28,7 @@ async function rpcFetch(payload) {
       const timer = setTimeout(() => controller.abort(), 14_000);
       const res = await fetch(url, {
         method: "POST",
+        cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
         signal: controller.signal,
@@ -146,21 +148,24 @@ export async function fetchCustomTokenMeta(address) {
  * Fetch dynamic DEX pools & token price from DexScreener + Pendle markets + Blockscout Top Holders.
  * Non-fatal: individual external endpoints degrade gracefully.
  */
-async function fetchExternalEnrichment(token) {
+async function fetchExternalEnrichment(token, { forceRefresh = false } = {}) {
   const addr = token.address.toLowerCase();
+  const prev = enrichmentCache.get(addr);
+  const fetchOpts = forceRefresh ? { cache: "no-store" } : {};
+
   const [dsRes, bsRes, pendleRes] = await Promise.all([
-    fetch(`https://api.dexscreener.com/token-pairs/v1/ethereum/${addr}`)
+    fetch(`https://api.dexscreener.com/token-pairs/v1/ethereum/${addr}`, fetchOpts)
       .then((r) => (r.ok ? r.json() : []))
       .catch(() => []),
-    fetch(`https://eth.blockscout.com/api/v2/tokens/${addr}/holders`)
+    fetch(`https://eth.blockscout.com/api/v2/tokens/${addr}/holders`, fetchOpts)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
-    fetch("https://api-v2.pendle.finance/core/v1/1/markets?limit=100")
+    fetch("https://api-v2.pendle.finance/core/v1/1/markets?limit=100", fetchOpts)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
   ]);
 
-  const dynamicEntities = {};
+  const dynamicEntities = prev ? { ...prev.dynamicEntities } : {};
   let dexPriceUsd = null;
 
   // 1. DexScreener pairs -> label pools & extract spot price
@@ -233,7 +238,18 @@ async function fetchExternalEnrichment(token) {
     }
   }
 
-  return { dynamicEntities, dexPriceUsd, blockscoutHolders };
+  // If Blockscout transiently failed/rate-limited on refresh, keep previous holder addresses so live RPC balanceOf still updates them.
+  const finalBlockscoutHolders =
+    blockscoutHolders.length > 0 ? blockscoutHolders : prev?.blockscoutHolders || [];
+  const finalDexPriceUsd = dexPriceUsd ?? prev?.dexPriceUsd ?? null;
+
+  const result = {
+    dynamicEntities,
+    dexPriceUsd: finalDexPriceUsd,
+    blockscoutHolders: finalBlockscoutHolders,
+  };
+  enrichmentCache.set(addr, result);
+  return result;
 }
 
 /**
@@ -319,7 +335,7 @@ export async function loadTokenSnapshot(token, hours = 24, { forceRefresh = fals
 
   const [batchRes, enrichment] = await Promise.all([
     rpcBatch(rpcCalls),
-    fetchExternalEnrichment(token),
+    fetchExternalEnrichment(token, { forceRefresh }),
   ]);
 
   const latestBlockObj = batchRes[0];
@@ -341,26 +357,43 @@ export async function loadTokenSnapshot(token, hours = 24, { forceRefresh = fals
   const blockSpan = Math.max(100, Math.round((hours * 3600) / CHAIN.blockSeconds));
   const fromBlock = Math.max(1, latestBlock - blockSpan);
 
-  // Step 2: Live balanceOf for tracked protocol contracts + start block timestamp + Transfer logs
-  const trackedSet = new Set((token.trackedHolders || []).map((a) => a.toLowerCase()));
-  // Also ensure any dynamically discovered Pendle SY or DEX pools have exact live balanceOf
+  // Step 2: Live balanceOf for ALL tracked protocols + top Blockscout holders (Safes/whales)
+  // so pressing "Actualizar" always refreshes every Grandes Posiciones row straight from Ethereum mainnet.
+  const liveHolderSet = new Set((token.trackedHolders || []).map((a) => a.toLowerCase()));
   for (const [addr, meta] of Object.entries(enrichment.dynamicEntities)) {
-    if (meta.bucket === "pendle" || meta.bucket === "dex_curve") trackedSet.add(addr);
+    if (meta.bucket === "pendle" || meta.bucket === "dex_curve") liveHolderSet.add(addr);
   }
-  const trackedList = [...trackedSet];
+  for (const h of enrichment.blockscoutHolders.slice(0, 40)) {
+    if (h.address) liveHolderSet.add(h.address.toLowerCase());
+  }
+  const liveHolderList = [...liveHolderSet];
+
+  async function fetchLiveBalancesChunked(addresses) {
+    const out = new Map();
+    const BATCH_SIZE = 25;
+    for (let i = 0; i < addresses.length; i += BATCH_SIZE) {
+      const slice = addresses.slice(i, i + BATCH_SIZE);
+      const res = await rpcBatch(
+        slice.map((holder) => ({
+          method: "eth_call",
+          params: [{ to: token.address, data: encodeBalanceOf(holder) }, "latest"],
+        }))
+      ).catch(() => []);
+      slice.forEach((addr, idx) => {
+        const hex = res[idx];
+        if (typeof hex === "string" && hex.startsWith("0x") && hex.length > 2) {
+          out.set(addr, hexToNumber(hex, token.decimals));
+        }
+      });
+    }
+    return out;
+  }
 
   onStatus?.(`Escaneando transfers de las últimas ${hours}h (${blockSpan.toLocaleString("es-AR")} bloques)…`);
 
-  const [startBlockObj, liveBalancesHex, rawLogs] = await Promise.all([
+  const [startBlockObj, liveBalanceMap, rawLogs] = await Promise.all([
     rpcCall("eth_getBlockByNumber", ["0x" + fromBlock.toString(16), false]).catch(() => null),
-    trackedList.length
-      ? rpcBatch(
-          trackedList.map((holder) => ({
-            method: "eth_call",
-            params: [{ to: token.address, data: encodeBalanceOf(holder) }, "latest"],
-          }))
-        ).catch(() => [])
-      : Promise.resolve([]),
+    liveHolderList.length ? fetchLiveBalancesChunked(liveHolderList) : Promise.resolve(new Map()),
     fetchTransferLogsChunked(token.address, fromBlock, latestBlock, ({ completed, total }) => {
       if (total > 2) {
         onStatus?.(`Escaneando logs on-chain (${completed}/${total} lotes)…`);
@@ -372,15 +405,14 @@ export async function loadTokenSnapshot(token, hours = 24, { forceRefresh = fals
     parseInt(startBlockObj?.timestamp || "0x0", 16) ||
     latestTs - blockSpan * CHAIN.blockSeconds;
 
-  // Merge exact live RPC balances with Blockscout top holders (live RPC wins on overlap)
+  // Merge exact live RPC balances with Blockscout top holders (live on-chain RPC always wins)
   const holderMap = new Map();
   for (const h of enrichment.blockscoutHolders) {
     holderMap.set(h.address, h.balance);
   }
-  trackedList.forEach((addr, idx) => {
-    const bal = hexToNumber(liveBalancesHex[idx], token.decimals);
+  for (const [addr, bal] of liveBalanceMap.entries()) {
     holderMap.set(addr, bal);
-  });
+  }
   const holders = [...holderMap.entries()].map(([address, balance]) => ({ address, balance }));
 
   // Normalize Transfer logs with accurate interpolated timestamps
