@@ -1,8 +1,10 @@
 // Pure DeFi transaction collapsing, semantic classification, Sankey aggregation & Supply breakdown engine.
 // 100% deterministic and offline-testable.
 
-import { BUCKETS, resolveEntity } from "./registry.js";
+import { BUCKETS, QUOTE_TOKENS, resolveEntity } from "./registry.js";
 import { ZERO_ADDRESS } from "./format.js";
+
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 const DUST_EPSILON = 1e-6;
 
@@ -770,4 +772,144 @@ export function pairApxUsdcRedemptions({
     },
   };
 }
+
+function hexAmount(hex, decimals) {
+  if (!hex || hex === "0x") return 0;
+  try {
+    const raw = BigInt(hex);
+    if (decimals <= 6) return Number(raw) / 10 ** decimals;
+    const scale = BigInt(decimals - 6);
+    return Number(raw / 10n ** scale) / 1e6;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Extract the exact effective execution price of a DEX buy/sell flow from its transaction receipt logs.
+ *
+ * Strategy:
+ * 1. Inspect the DEX pool's net delta across known quote tokens (USDC, USDT, DAI, apxUSD, etc.).
+ *    Using the pool's leg directly avoids distortion when aggregators split a user swap across multiple pools.
+ * 2. If the pool moved both tokens in the SAME direction, flag it as liquidity provisioning ("lp") rather than a swap.
+ * 3. For pool-less router/CoW P2P swaps (e.g., "Swap vía CoW Protocol"), fall back to the trader's net quote delta.
+ *
+ * @param {Object} flow Collapsed flow event from collapseTransfersToFlows
+ * @param {Array} receiptLogs ERC-20 logs array from eth_getTransactionReceipt
+ * @param {Object} opts
+ * @param {string} opts.tokenAddress Target token address (lowercase)
+ * @param {number|null} [opts.referencePrice] Optional reference price (e.g. sharePrice for apyUSD or 1.0 for apxUSD)
+ */
+export function extractExecutionPrice(
+  flow,
+  receiptLogs,
+  { tokenAddress = "", referencePrice = null } = {}
+) {
+  if (!flow || !Array.isArray(receiptLogs) || !flow.amount || flow.amount <= DUST_EPSILON) {
+    return null;
+  }
+  if (flow.action !== "dex_buy" && flow.action !== "dex_sell") {
+    return null;
+  }
+
+  const targetAddr = String(tokenAddress || "").toLowerCase();
+  const isBuy = flow.action === "dex_buy";
+  const hasPoolEndpoint = isBuy ? isDexBucket(flow.fromBucket) : isDexBucket(flow.toBucket);
+  const poolAddr = hasPoolEndpoint ? (isBuy ? flow.from : flow.to).toLowerCase() : null;
+  const traderAddr = (isBuy ? flow.to : flow.from).toLowerCase();
+
+  // Compute net quote-token deltas for both poolAddr and traderAddr
+  const poolDeltas = new Map();
+  const traderDeltas = new Map();
+
+  for (const log of receiptLogs) {
+    if (!log || log.topics?.[0] !== TRANSFER_TOPIC || (log.topics?.length || 0) < 3) continue;
+    const logToken = String(log.address || "").toLowerCase();
+    if (logToken === targetAddr) continue;
+    const quote = QUOTE_TOKENS[logToken];
+    if (!quote) continue;
+
+    const from = "0x" + log.topics[1].slice(26).toLowerCase();
+    const to = "0x" + log.topics[2].slice(26).toLowerCase();
+    const amt = hexAmount(log.data, quote.decimals);
+    if (amt <= DUST_EPSILON) continue;
+
+    if (poolAddr) {
+      if (from === poolAddr) poolDeltas.set(logToken, (poolDeltas.get(logToken) || 0) - amt);
+      if (to === poolAddr) poolDeltas.set(logToken, (poolDeltas.get(logToken) || 0) + amt);
+    }
+    if (from === traderAddr) traderDeltas.set(logToken, (traderDeltas.get(logToken) || 0) - amt);
+    if (to === traderAddr) traderDeltas.set(logToken, (traderDeltas.get(logToken) || 0) + amt);
+  }
+
+  const pickBest = (deltaMap, expectedSign) => {
+    let best = null;
+    for (const [qAddr, delta] of deltaMap.entries()) {
+      if (Math.abs(delta) <= DUST_EPSILON) continue;
+      if (Math.sign(delta) !== expectedSign) continue;
+      const quote = QUOTE_TOKENS[qAddr];
+      const absQuote = Math.abs(delta);
+      const price = absQuote / flow.amount;
+      // Sanity bounds: avoid misattributed unrelated contract transfers
+      if (price < 0.05 || price > 25) continue;
+      if (!best || absQuote > best.quoteAmount) {
+        best = {
+          kind: "swap",
+          price,
+          quoteAmount: absQuote,
+          quoteSymbol: quote.symbol,
+          isUsdPeg: quote.isUsdPeg,
+        };
+      }
+    }
+    return best;
+  };
+
+  // 1. Pool-side match (most accurate when aggregators split routes across multiple pools)
+  let match = null;
+  if (poolAddr) {
+    // Buy: pool sent target token (-), so pool must receive quote token (+)
+    // Sell: pool received target token (+), so pool must send quote token (-)
+    const expectedPoolSign = isBuy ? 1 : -1;
+    match = pickBest(poolDeltas, expectedPoolSign);
+
+    // Detect LP deposit/withdrawal: pool received/sent BOTH tokens in the same direction
+    if (!match) {
+      const sameSign = pickBest(poolDeltas, -expectedPoolSign);
+      if (sameSign) {
+        return {
+          kind: "lp",
+          label: isBuy ? "Retiro LP" : "Depósito LP",
+          quoteSymbol: sameSign.quoteSymbol,
+          quoteAmount: sameSign.quoteAmount,
+        };
+      }
+    }
+  }
+
+  // 2. Fallback to trader-side net delta (handles CoW P2P & multi-hop settlements without a direct pool)
+  if (!match) {
+    // Buy: trader received target token (+), so trader must send quote token (-)
+    // Sell: trader sent target token (-), so trader must receive quote token (+)
+    const expectedTraderSign = isBuy ? -1 : 1;
+    match = pickBest(traderDeltas, expectedTraderSign);
+  }
+
+  if (!match) return null;
+
+  // Compute spread vs reference price when unit matches (e.g. USDC vs $1 peg, or apxUSD vs ERC-4626 sharePrice)
+  let diffPct = null;
+  if (Number.isFinite(referencePrice) && referencePrice > 0) {
+    if (match.quoteSymbol === "apxUSD" || match.isUsdPeg) {
+      const pct = (match.price / referencePrice - 1) * 100;
+      if (Math.abs(pct) <= 25) diffPct = pct;
+    }
+  }
+
+  return {
+    ...match,
+    diffPct,
+  };
+}
+
 

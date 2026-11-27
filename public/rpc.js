@@ -563,3 +563,35 @@ export async function loadApxRedemptions({ forceRefresh = false } = {}) {
   return data;
 }
 
+const receiptLogsCache = new Map(); // Immutable once mined: txHash -> logs[]
+
+/**
+ * Batch-fetch transaction receipt logs for a list of txHashes (cached permanently in memory).
+ * Returns a Map<txHash, logs[]>.
+ */
+export async function fetchTxReceiptLogsBatch(txHashes) {
+  const unique = [...new Set((txHashes || []).filter(Boolean))];
+  const missing = unique.filter((h) => !receiptLogsCache.has(h));
+
+  const BATCH_SIZE = 20;
+  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+    const slice = missing.slice(i, i + BATCH_SIZE);
+    const receipts = await rpcBatch(
+      slice.map((hash) => ({ method: "eth_getTransactionReceipt", params: [hash] }))
+    ).catch(() => []);
+    slice.forEach((hash, idx) => {
+      const rec = receipts[idx];
+      if (rec && Array.isArray(rec.logs)) {
+        receiptLogsCache.set(hash, rec.logs);
+      }
+    });
+  }
+
+  const out = new Map();
+  for (const h of unique) {
+    if (receiptLogsCache.has(h)) out.set(h, receiptLogsCache.get(h));
+  }
+  return out;
+}
+
+

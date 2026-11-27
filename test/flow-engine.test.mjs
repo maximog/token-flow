@@ -9,6 +9,7 @@ import {
   buildTimelineBuckets,
   buildSupplyDistribution,
   pairApxUsdcRedemptions,
+  extractExecutionPrice,
 } from "../public/flow-engine.js";
 import {
   ZERO_ADDRESS,
@@ -231,4 +232,95 @@ test("pairApxUsdcRedemptions pairs apxUSD deposits with USDC payouts FIFO, respe
   assert.equal(paired.summary.pendingCount, 1);
   assert.equal(paired.summary.totalApx7d, 3_929_000);
   assert.ok(Math.abs(paired.summary.latestRate - 0.989) < 1e-4);
+});
+
+test("extractExecutionPrice computes exact pool price, ignores split-route trader noise, handles CoW P2P, and detects LP adds", () => {
+  const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+  const APX = "0x98a878b1cd98131b271883b390f68d2c90674665";
+  const APY = "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a";
+  const pad = (addr) => "0x" + addr.slice(2).toLowerCase().padStart(64, "0");
+  const hexVal = (amt, dec) => {
+    const v = BigInt(Math.round(amt * 1e6)) * 10n ** BigInt(dec - 6);
+    return "0x" + v.toString(16);
+  };
+  const mkLog = (token, from, to, amt, dec) => ({
+    address: token,
+    topics: [TRANSFER_TOPIC, pad(from), pad(to)],
+    data: hexVal(amt, dec),
+  });
+
+  // 1. Curve apxUSD/USDC Buy where aggregator split trader's USDC across 2 pools
+  const buyFlow = {
+    action: "dex_buy",
+    from: CURVE_APX_USDC,
+    to: WALLET_A,
+    fromBucket: "dex_curve",
+    toBucket: "wallets",
+    amount: 40_428,
+  };
+  const buyLogs = [
+    mkLog(USDC, WALLET_A, CURVE_APX_USDC, 39_902.18, 6),
+    mkLog(USDC, WALLET_A, WALLET_B, 678.65, 6), // other aggregator leg!
+    mkLog(APX, CURVE_APX_USDC, WALLET_A, 40_428, 18),
+  ];
+  const buyPrice = extractExecutionPrice(buyFlow, buyLogs, { tokenAddress: APX, referencePrice: 1 });
+  assert.equal(buyPrice.kind, "swap");
+  assert.equal(buyPrice.quoteSymbol, "USDC");
+  assert.ok(Math.abs(buyPrice.price - 0.987) < 0.001);
+  assert.ok(buyPrice.diffPct < -1.0 && buyPrice.diffPct > -1.5);
+
+  // 2. CoW P2P swap (no DEX pool -> falls back to trader net delta)
+  const cowFlow = {
+    action: "dex_sell",
+    from: WALLET_A,
+    to: WALLET_B,
+    fromBucket: "wallets",
+    toBucket: "wallets",
+    amount: 43_997,
+  };
+  const cowLogs = [
+    mkLog(APX, WALLET_A, WALLET_B, 43_997, 18),
+    mkLog(USDC, WALLET_B, WALLET_A, 43_380.89, 6),
+  ];
+  const cowPrice = extractExecutionPrice(cowFlow, cowLogs, { tokenAddress: APX, referencePrice: 1 });
+  assert.equal(cowPrice.kind, "swap");
+  assert.equal(cowPrice.quoteSymbol, "USDC");
+  assert.ok(Math.abs(cowPrice.price - 0.986) < 0.001);
+
+  // 3. apyUSD Curve Sell -> apxUSD with discount vs ERC-4626 sharePrice
+  const apySellFlow = {
+    action: "dex_sell",
+    from: WALLET_A,
+    to: CURVE_APY_APX,
+    fromBucket: "wallets",
+    toBucket: "dex_curve",
+    amount: 8_012,
+  };
+  const apySellLogs = [
+    mkLog(APY, WALLET_A, CURVE_APY_APX, 8_012, 18),
+    mkLog(APX, CURVE_APY_APX, WALLET_A, 11_563.02, 18),
+  ];
+  const apyPrice = extractExecutionPrice(apySellFlow, apySellLogs, { tokenAddress: APY, referencePrice: 1.4653 });
+  assert.equal(apyPrice.kind, "swap");
+  assert.equal(apyPrice.quoteSymbol, "apxUSD");
+  assert.ok(Math.abs(apyPrice.price - 1.4432) < 0.001);
+  assert.ok(apyPrice.diffPct < -1.4 && apyPrice.diffPct > -1.6);
+
+  // 4. LP Deposit (both apyUSD and apxUSD go INTO pool -> flagged as "lp", not a bogus swap price!)
+  const lpFlow = {
+    action: "dex_sell",
+    from: WALLET_A,
+    to: CURVE_APY_APX,
+    fromBucket: "wallets",
+    toBucket: "dex_curve",
+    amount: 34_075,
+  };
+  const lpLogs = [
+    mkLog(APY, WALLET_A, CURVE_APY_APX, 34_075, 18),
+    mkLog(APX, WALLET_A, CURVE_APY_APX, 49_127.32, 18),
+  ];
+  const lpRes = extractExecutionPrice(lpFlow, lpLogs, { tokenAddress: APY, referencePrice: 1.4653 });
+  assert.equal(lpRes.kind, "lp");
+  assert.equal(lpRes.label, "Depósito LP");
 });
