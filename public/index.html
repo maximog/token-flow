@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TokenFlow · Flujos DeFi y Posiciones On-Chain</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">⇄</div>
+        <div>
+          <h1>TokenFlow <span class="brand-tag">DeFi</span></h1>
+          <p class="brand-sub" id="tokenSubtitle">Flujos on-chain y distribución actual del supply en Ethereum</p>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="token-switcher" id="tokenSwitcher" role="tablist" aria-label="Seleccionar token">
+          <!-- populated by app.js -->
+        </div>
+
+        <div class="control-group" aria-label="Ventana de tiempo">
+          <span class="control-label">Ventana</span>
+          <div class="pill-group" id="windowGroup">
+            <button type="button" class="pill" data-hours="6">6h</button>
+            <button type="button" class="pill is-active" data-hours="24">24h</button>
+            <button type="button" class="pill" data-hours="72">3d</button>
+            <button type="button" class="pill" data-hours="168">7d</button>
+          </div>
+        </div>
+
+        <div class="control-group" aria-label="Monto mínimo">
+          <span class="control-label">Mínimo</span>
+          <div class="pill-group" id="minUsdGroup">
+            <button type="button" class="pill" data-min="0">Todo</button>
+            <button type="button" class="pill is-active" data-min="10000">$10k</button>
+            <button type="button" class="pill" data-min="50000">$50k</button>
+            <button type="button" class="pill" data-min="100000">$100k</button>
+            <button type="button" class="pill" data-min="250000">$250k</button>
+          </div>
+        </div>
+
+        <button type="button" class="btn-refresh" id="refreshBtn" title="Actualizar datos on-chain">
+          <span class="refresh-icon">↻</span> Actualizar
+        </button>
+      </div>
+    </header>
+
+    <div class="status-strip" id="statusStrip">
+      <div class="status-left">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Cargando datos on-chain…</span>
+      </div>
+      <div class="status-right">
+        <span id="blockBadge" class="mono-chip">Bloque —</span>
+        <span id="updatedBadge" class="mono-chip">—</span>
+        <a id="tokenExplorerLink" class="mono-chip link-chip" href="https://etherscan.io" target="_blank" rel="noopener">Etherscan ↗</a>
+      </div>
+    </div>
+
+    <div class="error-banner" id="errorBanner" hidden></div>
+
+    <!-- Row 1: Executive KPIs -->
+    <section class="kpi-grid" aria-label="Resumen rápido">
+      <article class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">Supply Total</span>
+          <span class="kpi-sub" id="kpiPriceMeta">—</span>
+        </div>
+        <div class="kpi-value" id="kpiSupplyUsd">—</div>
+        <div class="kpi-foot" id="kpiSupplyTokens">—</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">Presión DEX Neta</span>
+          <span class="kpi-sub" id="kpiDexWindow">24h</span>
+        </div>
+        <div class="kpi-value" id="kpiDexNet">—</div>
+        <div class="kpi-foot" id="kpiDexSplit">—</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">En Protocolos DeFi</span>
+          <span class="kpi-sub" id="kpiDefiShare">—</span>
+        </div>
+        <div class="kpi-value" id="kpiDefiUsd">—</div>
+        <div class="kpi-foot" id="kpiDefiDelta">—</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">Movimientos Grandes</span>
+          <span class="kpi-sub" id="kpiThresholdLabel">≥ $10k</span>
+        </div>
+        <div class="kpi-value" id="kpiVolUsd">—</div>
+        <div class="kpi-foot" id="kpiTxMeta">—</div>
+      </article>
+    </section>
+
+    <!-- Row 2: Where are the tokens right now? -->
+    <section class="panel" id="supplySection">
+      <div class="panel-head">
+        <div>
+          <h2>¿Dónde están los tokens hoy?</h2>
+          <p class="panel-sub">Distribución en vivo del supply total + cambio neto en la ventana seleccionada. Clic en un protocolo para filtrar.</p>
+        </div>
+        <button type="button" class="btn-ghost" id="jumpHoldersBtn">Ver Top Posiciones ↓</button>
+      </div>
+
+      <div class="supply-bar-wrap">
+        <div class="supply-bar" id="supplyBar" role="img" aria-label="Distribución proporcional del supply"></div>
+        <div class="floating-tip" id="supplyTooltip"></div>
+      </div>
+
+      <div class="supply-cards" id="supplyCards"></div>
+    </section>
+
+    <!-- Row 3: Hero Sankey Flow Diagram + Timeline -->
+    <section class="panel" id="flowSection">
+      <div class="panel-head panel-head-wrap">
+        <div>
+          <h2>Flujo DeFi <span class="h2-token" id="flowTokenLabel">apyUSD</span></h2>
+          <p class="panel-sub">Routers y flash loans colapsados automáticamente en acciones limpias (Compras/Ventas DEX, Morpho, Pendle, Stake/Unlock, Bridge).</p>
+        </div>
+
+        <div class="flow-controls">
+          <div class="pill-group" id="flowModeGroup">
+            <button type="button" class="pill is-active" data-mode="net" title="Cancela flujos opuestos para ver la dirección neta">Flujo Neto</button>
+            <button type="button" class="pill" data-mode="gross" title="Muestra volumen bruto de entradas y salidas">Flujo Bruto</button>
+          </div>
+
+          <label class="toggle-chip" title="Ocultar transferencias simples entre wallets para enfocarse solo en protocolos DeFi">
+            <input type="checkbox" id="defiOnlyToggle" checked />
+            <span>Solo DeFi</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="active-filter-bar" id="activeFilterBar" hidden>
+        <span id="activeFilterText">Filtro activo</span>
+        <button type="button" class="btn-clear" id="clearFilterBtn">Limpiar filtro (Esc)</button>
+      </div>
+
+      <div class="sankey-stage" id="sankeyStage">
+        <div id="sankeyContainer"></div>
+        <div class="floating-tip" id="sankeyTooltip"></div>
+      </div>
+
+      <div class="timeline-block">
+        <div class="timeline-head">
+          <span class="timeline-title">Actividad por hora (ART · UTC-3)</span>
+          <span class="timeline-legend">
+            <i class="dot dot-bull"></i> Compras / Depósitos / Stake
+            <i class="dot dot-bear"></i> Ventas / Retiros / Unlock
+          </span>
+        </div>
+        <div class="timeline-stage">
+          <div id="timelineContainer"></div>
+          <div class="floating-tip" id="timelineTooltip"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Row 4: Whale Movements Tape & Top Positions -->
+    <section class="panel" id="detailSection">
+      <div class="detail-tabs">
+        <div class="tab-bar" role="tablist">
+          <button type="button" class="tab-btn is-active" data-tab="moves" role="tab" aria-selected="true">
+            Movimientos Grandes <span class="tab-count" id="movesCount">0</span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="holders" role="tab" aria-selected="false">
+            Grandes Posiciones (Top Holders) <span class="tab-count" id="holdersCount">0</span>
+          </button>
+        </div>
+
+        <div class="detail-tools" id="movesTools">
+          <div class="chip-row" id="actionFilterRow">
+            <button type="button" class="chip is-active" data-action="all">Todos</button>
+            <button type="button" class="chip" data-action="dex">DEX</button>
+            <button type="button" class="chip" data-action="morpho">Morpho</button>
+            <button type="button" class="chip" data-action="pendle">Pendle</button>
+            <button type="button" class="chip" data-action="protocol">Mint / Unlock</button>
+            <button type="button" class="chip" data-action="bridge">Bridge</button>
+            <button type="button" class="chip" data-action="transfer">Transfers</button>
+          </div>
+
+          <div class="search-sort">
+            <input type="search" id="searchInput" class="search-input" placeholder="Filtrar dirección, protocolo o tx…" />
+            <select id="sortSelect" class="sort-select" aria-label="Ordenar movimientos">
+              <option value="time">Más recientes</option>
+              <option value="amount">Mayor monto</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pane 1: Large Movements -->
+      <div id="paneMoves" class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Hora (ART)</th>
+              <th>Acción</th>
+              <th>Origen</th>
+              <th aria-hidden="true"></th>
+              <th>Destino</th>
+              <th class="num">Monto</th>
+              <th class="num">USD</th>
+              <th class="num">Tx</th>
+            </tr>
+          </thead>
+          <tbody id="movesBody"></tbody>
+        </table>
+        <div class="table-footer" id="movesFooter"></div>
+      </div>
+
+      <!-- Pane 2: Top Holders & Positions -->
+      <div id="paneHolders" class="table-wrap" hidden>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Entidad / Dirección</th>
+              <th>Tipo</th>
+              <th class="num">Balance actual</th>
+              <th class="num">Valor USD</th>
+              <th>% Supply</th>
+              <th class="num" id="holderDeltaCol">Cambio (24h)</th>
+            </tr>
+          </thead>
+          <tbody id="holdersBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <span>Datos en vivo desde Ethereum Mainnet (RPC público keyless + Blockscout + DexScreener + Pendle). Solo lectura, sin wallets ni claves.</span>
+      <span id="footerStats"></span>
+    </footer>
+  </div>
+
+  <!-- Custom ERC-20 Modal -->
+  <div class="modal-backdrop" id="customModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="customModalTitle">
+      <div class="modal-head">
+        <h3 id="customModalTitle">Agregar token ERC-20 (Ethereum)</h3>
+        <button type="button" class="modal-close" id="closeModalBtn" aria-label="Cerrar">✕</button>
+      </div>
+      <p class="modal-sub">Pegá la dirección del contrato ERC-20 en Ethereum Mainnet para analizar sus flujos DeFi y top holders al instante.</p>
+      <form id="customTokenForm">
+        <input
+          type="text"
+          id="customAddressInput"
+          class="modal-input"
+          placeholder="0x..."
+          autocomplete="off"
+          spellcheck="false"
+          required
+        />
+        <div class="modal-error" id="customModalError" hidden></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="cancelModalBtn">Cancelar</button>
+          <button type="submit" class="btn-primary" id="submitCustomBtn">Cargar token</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

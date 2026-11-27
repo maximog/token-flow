@@ -1,0 +1,186 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  collapseTransfersToFlows,
+  filterFlows,
+  buildSankeyData,
+  computeKpis,
+  buildTimelineBuckets,
+  buildSupplyDistribution,
+} from "../public/flow-engine.js";
+import {
+  ZERO_ADDRESS,
+  formatCompactUsd,
+  formatTimestampArg,
+  formatPct,
+} from "../public/format.js";
+
+const WALLET_A = "0x1111111111111111111111111111111111111111";
+const WALLET_B = "0x2222222222222222222222222222222222222222";
+const CURVE_APY_APX = "0xe41be7b340f7c2eda4da1e99b42ee1b228b526b7";
+const CURVE_APX_USDC = "0x6f63deedc9870d6c16fc644c6654748352cdc87c";
+const MORPHO = "0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb";
+const MORPHO_BUNDLER = "0x4095f064b8d3c3548a3bebfd0bbfd04750e30077";
+const MORPHO_ADAPTER = "0x2cd020cb195673b4035073ae826e3c27a82efa81";
+const PARASWAP = "0x6a000f20005980200259b80c5102003040001068";
+const COW = "0x9008d19f58aabd9ed0d60971565aa8510560ab41";
+const PENDLE_ROUTER = "0x888888888889758f76e7103c6cbf23abbf58f946";
+const PENDLE_SY_APY = "0x04f8dca7bccd8997ac57ca6fef7c705e17d6bcb6";
+const APY_VAULT = "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a";
+const UNLOCK = "0x9bf51f33955ec70f87c4b5c49441815589043237";
+const CCIP_APY = "0x0f1bac2ea0311130da778c1ca287204338739f73";
+
+test("collapses multi-hop router transfers into a single semantic DEX sell", () => {
+  const transfers = [
+    { txHash: "0xtx1", blockNumber: 100, timestamp: 1700000100, from: WALLET_A, to: PARASWAP, amount: 50_000 },
+    { txHash: "0xtx1", blockNumber: 100, timestamp: 1700000100, from: PARASWAP, to: CURVE_APY_APX, amount: 50_000 },
+  ];
+  const { flows, stats } = collapseTransfersToFlows(transfers, { priceUsd: 1.5, tokenId: "apyUSD" });
+
+  assert.equal(flows.length, 1);
+  assert.equal(flows[0].from, WALLET_A);
+  assert.equal(flows[0].to, CURVE_APY_APX);
+  assert.equal(flows[0].action, "dex_sell");
+  assert.equal(flows[0].usdValue, 75_000);
+  assert.equal(flows[0].hopsCollapsed, 1);
+  assert.equal(stats.collapsedHopsCount, 1);
+  assert.equal(stats.flashLoanTxCount, 0);
+});
+
+test("filters out pure flash-loan zero-net-delta round-trip transactions", () => {
+  const transfers = [
+    { txHash: "0xflash", blockNumber: 101, timestamp: 1700000200, from: MORPHO, to: MORPHO_BUNDLER, amount: 2_000_000 },
+    { txHash: "0xflash", blockNumber: 101, timestamp: 1700000200, from: MORPHO_BUNDLER, to: MORPHO_ADAPTER, amount: 2_000_000 },
+    { txHash: "0xflash", blockNumber: 101, timestamp: 1700000200, from: MORPHO_ADAPTER, to: MORPHO, amount: 2_000_000 },
+  ];
+  const { flows, stats } = collapseTransfersToFlows(transfers, { priceUsd: 1, tokenId: "apxUSD" });
+
+  assert.equal(flows.length, 0);
+  assert.equal(stats.flashLoanTxCount, 1);
+});
+
+test("classifies DeFi actions accurately across Morpho, Pendle, Unlock, Stake, DEX Buy/Arb, Bridge, and CoW P2P", () => {
+  const transfers = [
+    // DEX Buy
+    { txHash: "0x1", blockNumber: 1, timestamp: 1000, from: CURVE_APY_APX, to: WALLET_A, amount: 20_000 },
+    // DEX Arb (pool -> pool)
+    { txHash: "0x2", blockNumber: 2, timestamp: 1010, from: CURVE_APY_APX, to: CURVE_APX_USDC, amount: 30_000 },
+    // Pendle deposit via Pendle Router
+    { txHash: "0x3", blockNumber: 3, timestamp: 1020, from: WALLET_A, to: PENDLE_ROUTER, amount: 40_000 },
+    { txHash: "0x3", blockNumber: 3, timestamp: 1020, from: PENDLE_ROUTER, to: PENDLE_SY_APY, amount: 40_000 },
+    // Morpho deposit via Bundler3
+    { txHash: "0x4", blockNumber: 4, timestamp: 1030, from: WALLET_B, to: MORPHO_BUNDLER, amount: 60_000 },
+    { txHash: "0x4", blockNumber: 4, timestamp: 1030, from: MORPHO_BUNDLER, to: MORPHO, amount: 60_000 },
+    // Apyx Vault -> UnlockReceipt
+    { txHash: "0x5", blockNumber: 5, timestamp: 1040, from: APY_VAULT, to: UNLOCK, amount: 100_000 },
+    // UnlockReceipt -> Wallet (claim)
+    { txHash: "0x6", blockNumber: 6, timestamp: 1050, from: UNLOCK, to: WALLET_B, amount: 25_000 },
+    // Mint apxUSD
+    { txHash: "0x7", blockNumber: 7, timestamp: 1060, from: ZERO_ADDRESS, to: WALLET_A, amount: 500_000 },
+    // CCIP Bridge Out
+    { txHash: "0x8", blockNumber: 8, timestamp: 1070, from: WALLET_A, to: CCIP_APY, amount: 80_000 },
+    // CoW P2P settlement directly between two wallets
+    { txHash: "0x9", blockNumber: 9, timestamp: 1080, from: WALLET_A, to: COW, amount: 15_000 },
+    { txHash: "0x9", blockNumber: 9, timestamp: 1080, from: COW, to: WALLET_B, amount: 15_000 },
+  ];
+
+  const { flows } = collapseTransfersToFlows(transfers, { priceUsd: 1, tokenId: "apxUSD" });
+  const byTx = new Map(flows.map((f) => [f.txHash, f]));
+
+  assert.equal(byTx.get("0x1").action, "dex_buy");
+  assert.equal(byTx.get("0x2").action, "dex_arb");
+  assert.equal(byTx.get("0x3").action, "pendle_deposit");
+  assert.equal(byTx.get("0x4").action, "morpho_deposit");
+  assert.equal(byTx.get("0x5").action, "unlock");
+  assert.equal(byTx.get("0x6").action, "claim");
+  assert.equal(byTx.get("0x7").action, "mint");
+  assert.equal(byTx.get("0x8").action, "bridge_out");
+  assert.equal(byTx.get("0x9").action, "dex_sell");
+  assert.match(byTx.get("0x9").actionLabel, /CoW/);
+});
+
+test("buildSankeyData cancels opposing flows in net mode and preserves both in gross mode", () => {
+  const transfers = [
+    // $300k sold into Curve
+    { txHash: "0xa", blockNumber: 1, timestamp: 1000, from: WALLET_A, to: CURVE_APY_APX, amount: 300_000 },
+    // $120k bought from Curve
+    { txHash: "0xb", blockNumber: 2, timestamp: 1010, from: CURVE_APY_APX, to: WALLET_B, amount: 120_000 },
+  ];
+  const { flows } = collapseTransfersToFlows(transfers, { priceUsd: 1, tokenId: "apxUSD" });
+
+  const net = buildSankeyData(flows, { mode: "net", defiOnly: true });
+  assert.equal(net.links.length, 1);
+  assert.equal(net.links[0].source, "wallets");
+  assert.equal(net.links[0].target, "dex_curve");
+  assert.equal(net.links[0].usd, 180_000);
+  assert.equal(net.links[0].grossUsd, 300_000);
+  assert.equal(net.links[0].reverseUsd, 120_000);
+
+  const gross = buildSankeyData(flows, { mode: "gross", defiOnly: true });
+  assert.equal(gross.links.length, 2);
+  assert.equal(gross.totalDisplayedUsd, 420_000);
+});
+
+test("buildSupplyDistribution accounts for totalSupply cleanly and computes holder period deltas", () => {
+  const transfers = [
+    { txHash: "0x1", blockNumber: 1, timestamp: 1000, from: WALLET_A, to: MORPHO, amount: 100_000 },
+  ];
+  const { flows } = collapseTransfersToFlows(transfers, { priceUsd: 1.5, tokenId: "apyUSD" });
+  const { bucketDeltas } = buildSankeyData(flows, { mode: "gross", defiOnly: false });
+
+  const supply = buildSupplyDistribution({
+    totalSupply: 1_000_000,
+    priceUsd: 1.5,
+    holders: [
+      { address: MORPHO, balance: 400_000 },
+      { address: PENDLE_SY_APY, balance: 250_000 },
+      { address: WALLET_A, balance: 120_000 },
+    ],
+    bucketDeltas,
+    flows,
+  });
+
+  assert.equal(supply.defiLockedTokens, 650_000);
+  assert.ok(Math.abs(supply.defiLockedShare - 0.65) < 1e-9);
+
+  const sumSegments = supply.segments.reduce((s, x) => s + x.balance, 0);
+  assert.equal(sumSegments, 1_000_000);
+
+  const walletsSeg = supply.segments.find((s) => s.id === "wallets");
+  assert.equal(walletsSeg.balance, 350_000);
+
+  const morphoSeg = supply.segments.find((s) => s.id === "morpho");
+  assert.equal(morphoSeg.deltaUsd, 150_000);
+
+  const morphoHolder = supply.topHolders.find((h) => h.address === MORPHO);
+  assert.equal(morphoHolder.deltaTokens, 100_000);
+  const walletAHolder = supply.topHolders.find((h) => h.address === WALLET_A);
+  assert.equal(walletAHolder.deltaTokens, -100_000);
+});
+
+test("filterFlows, computeKpis, buildTimelineBuckets, and format helpers work on edge cases", () => {
+  const transfers = [
+    { txHash: "0x1", blockNumber: 1, timestamp: 1700000100, from: CURVE_APY_APX, to: WALLET_A, amount: 50_000 },
+    { txHash: "0x2", blockNumber: 2, timestamp: 1700000500, from: WALLET_A, to: WALLET_B, amount: 20_000 },
+  ];
+  const { flows } = collapseTransfersToFlows(transfers, { priceUsd: 1, tokenId: "apxUSD" });
+
+  assert.equal(filterFlows(flows, { minUsd: 30_000 }).length, 1);
+  assert.equal(filterFlows(flows, { defiOnly: true }).length, 1);
+
+  const kpis = computeKpis(flows);
+  assert.equal(kpis.dexBuyUsd, 50_000);
+  assert.equal(kpis.dexNetUsd, 50_000);
+  assert.equal(kpis.txCount, 2);
+
+  const buckets = buildTimelineBuckets(flows, { fromTs: 1700000000, toTs: 1700001000, bucketCount: 5 });
+  assert.equal(buckets.length, 5);
+  assert.equal(buckets.reduce((s, b) => s + b.inflowUsd, 0), 50_000);
+
+  assert.equal(formatCompactUsd(NaN), "—");
+  assert.equal(formatCompactUsd(-250_000, { signed: true }), "−$250k");
+  assert.equal(formatCompactUsd(1_450_000, { signed: true }), "+$1.45M");
+  assert.equal(formatPct(0.0002), "<0.1%");
+  assert.match(formatTimestampArg(1700000100), /ART$/);
+});

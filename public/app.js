@@ -1,0 +1,646 @@
+// Main UI controller for TokenFlow DeFi Dashboard.
+
+import { CHAIN, TOKENS, BUCKETS } from "./registry.js";
+import {
+  collapseTransfersToFlows,
+  filterFlows,
+  buildSankeyData,
+  computeKpis,
+  buildTimelineBuckets,
+  buildSupplyDistribution,
+} from "./flow-engine.js";
+import { loadTokenSnapshot, fetchCustomTokenMeta } from "./rpc.js";
+import { renderSankey } from "./sankey.js";
+import { renderTimeline } from "./timeline.js";
+import {
+  shortAddr,
+  formatCompactUsd,
+  formatExactUsd,
+  formatCompactTokens,
+  formatExactTokens,
+  formatPct,
+  formatTimestampArg,
+  formatRelativeTime,
+  escapeHtml,
+} from "./format.js";
+
+const CUSTOM_TOKENS_KEY = "tokenflow.customTokens.v1";
+
+const state = {
+  tokens: loadTokenCatalog(),
+  tokenId: "apyUSD",
+  hours: 24,
+  minUsd: 10_000,
+  flowMode: "net",
+  defiOnly: true,
+  activeBucket: null,
+  activeLinkKey: null,
+  activeTab: "moves",
+  actionGroup: "all",
+  search: "",
+  sortBy: "time",
+  showLimit: 100,
+  loading: false,
+  snapshot: null,
+  collapsed: null,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function loadTokenCatalog() {
+  const catalog = { ...TOKENS };
+  try {
+    const saved = JSON.parse(localStorage.getItem(CUSTOM_TOKENS_KEY) || "[]");
+    for (const t of saved) {
+      if (t?.id && t?.address && t?.symbol) catalog[t.id] = t;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return catalog;
+}
+
+function saveCustomToken(token) {
+  state.tokens[token.id] = token;
+  try {
+    const customs = Object.values(state.tokens).filter((t) => t.isCustom);
+    localStorage.setItem(CUSTOM_TOKENS_KEY, JSON.stringify(customs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseInitialHash() {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (!hash) return;
+  const [tok, win] = hash.split("/");
+  if (tok && state.tokens[tok]) state.tokenId = tok;
+  const hNum = parseInt(win, 10);
+  if ([6, 24, 72, 168].includes(hNum)) state.hours = hNum;
+}
+
+function syncHash() {
+  const next = `#${state.tokenId}/${state.hours}h`;
+  if (window.location.hash !== next) {
+    history.replaceState(null, "", next);
+  }
+}
+
+function currentToken() {
+  return state.tokens[state.tokenId] || state.tokens.apyUSD;
+}
+
+function windowLabel(hours) {
+  if (hours === 6) return "6h";
+  if (hours === 24) return "24h";
+  if (hours === 72) return "3d";
+  if (hours === 168) return "7d";
+  return `${hours}h`;
+}
+
+function setStatus(text, kind = "ok") {
+  $("statusText").textContent = text;
+  const dot = $("statusDot");
+  dot.classList.toggle("is-loading", kind === "loading");
+  dot.classList.toggle("is-error", kind === "error");
+  $("refreshBtn").classList.toggle("is-loading", kind === "loading");
+}
+
+function setError(msg) {
+  const el = $("errorBanner");
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = "";
+  } else {
+    el.hidden = false;
+    el.textContent = msg;
+  }
+}
+
+function renderTokenSwitcher() {
+  const wrap = $("tokenSwitcher");
+  wrap.innerHTML = "";
+  for (const tok of Object.values(state.tokens)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `token-btn${tok.id === state.tokenId ? " is-active" : ""}`;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(tok.id === state.tokenId));
+    btn.innerHTML = `<span class="token-dot" style="background:${tok.accent || "#38bdf8"}"></span>${escapeHtml(tok.symbol)}`;
+    btn.addEventListener("click", () => {
+      if (state.tokenId === tok.id) return;
+      state.tokenId = tok.id;
+      state.activeBucket = null;
+      state.activeLinkKey = null;
+      state.showLimit = 100;
+      renderTokenSwitcher();
+      loadAndRender();
+    });
+    wrap.appendChild(btn);
+  }
+
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "token-btn token-btn-add";
+  addBtn.title = "Agregar otro token ERC-20";
+  addBtn.textContent = "+ ERC-20";
+  addBtn.addEventListener("click", openCustomModal);
+  wrap.appendChild(addBtn);
+}
+
+async function loadAndRender({ forceRefresh = false } = {}) {
+  const token = currentToken();
+  syncHash();
+  $("tokenSubtitle").textContent = token.subtitle || "Flujos DeFi on-chain";
+  $("flowTokenLabel").textContent = token.symbol;
+  $("tokenExplorerLink").href = `${CHAIN.explorer}/token/${token.address}`;
+  $("holderDeltaCol").textContent = `Cambio (${windowLabel(state.hours)})`;
+  $("kpiDexWindow").textContent = windowLabel(state.hours);
+
+  setError(null);
+  state.loading = true;
+  setStatus(`Consultando ${token.symbol} (${windowLabel(state.hours)})…`, "loading");
+
+  try {
+    const snapshot = await loadTokenSnapshot(token, state.hours, {
+      forceRefresh,
+      onStatus: (msg) => setStatus(msg, "loading"),
+    });
+
+    // Guard against stale async responses if user switched token mid-flight
+    if (token.id !== state.tokenId || snapshot.hours !== state.hours) return;
+
+    state.snapshot = snapshot;
+    state.collapsed = collapseTransfersToFlows(snapshot.transfers, {
+      priceUsd: snapshot.priceUsd,
+      tokenId: token.id,
+      dynamicEntities: snapshot.dynamicEntities,
+    });
+
+    $("blockBadge").textContent = `Bloque #${snapshot.latestBlock.toLocaleString("en-US")}`;
+    $("updatedBadge").textContent = formatTimestampArg(snapshot.latestTs);
+
+    const { rawTransferCount, flashLoanTxCount, collapsedHopsCount } = state.collapsed.stats;
+    setStatus(
+      `${token.symbol} · ${rawTransferCount.toLocaleString("es-AR")} transfers analizados` +
+        (collapsedHopsCount ? ` · ${collapsedHopsCount} saltos de router colapsados` : "") +
+        (flashLoanTxCount ? ` · ${flashLoanTxCount} flash loans filtrados` : "") +
+        (snapshot.fromCache ? " (cache)" : ""),
+      "ok"
+    );
+
+    renderAll();
+  } catch (err) {
+    console.error(err);
+    setStatus("Error al consultar Ethereum RPC", "error");
+    setError(`No se pudieron cargar los datos on-chain: ${err?.message || err}. Probá actualizar en unos segundos.`);
+  } finally {
+    state.loading = false;
+  }
+}
+
+function renderAll() {
+  if (!state.snapshot || !state.collapsed) return;
+  const snap = state.snapshot;
+  const token = snap.token;
+  const allFlows = state.collapsed.flows;
+
+  // Flows passing minimum USD threshold (for KPIs, Sankey & Timeline)
+  const thresholdFlows = filterFlows(allFlows, { minUsd: state.minUsd });
+
+  // Sankey uses thresholdFlows + defiOnly + mode (net/gross)
+  const sankeyData = buildSankeyData(thresholdFlows, {
+    mode: state.flowMode,
+    defiOnly: state.defiOnly,
+  });
+
+  // Full bucket deltas (even below threshold) for accurate Supply card period changes
+  const fullDeltas = buildSankeyData(allFlows, { mode: "gross", defiOnly: false }).bucketDeltas;
+
+  const supply = buildSupplyDistribution({
+    totalSupply: snap.totalSupply,
+    priceUsd: snap.priceUsd,
+    holders: snap.holders,
+    bucketDeltas: fullDeltas,
+    flows: allFlows,
+    dynamicEntities: snap.dynamicEntities,
+  });
+
+  const kpis = computeKpis(thresholdFlows);
+
+  // Table flows apply interactive Sankey/Supply filter + action chip + search
+  const tableFlows = filterFlows(allFlows, {
+    minUsd: state.minUsd,
+    defiOnly: state.defiOnly && state.actionGroup !== "transfer",
+    bucket: state.activeBucket,
+    linkKey: state.activeLinkKey,
+    actionGroup: state.actionGroup,
+    search: state.search,
+  });
+
+  if (state.sortBy === "amount") {
+    tableFlows.sort((a, b) => b.usdValue - a.usdValue || b.timestamp - a.timestamp);
+  } else {
+    tableFlows.sort((a, b) => b.timestamp - a.timestamp || b.usdValue - a.usdValue);
+  }
+
+  renderKpis(kpis, supply, snap);
+  renderSupplySection(supply, token);
+  renderActiveFilterBanner();
+
+  renderSankey($("sankeyContainer"), sankeyData, {
+    symbol: token.symbol,
+    activeBucket: state.activeBucket,
+    activeLinkKey: state.activeLinkKey,
+    tooltipEl: $("sankeyTooltip"),
+    onSelectBucket: (bucketId) => {
+      state.activeLinkKey = null;
+      state.activeBucket = bucketId;
+      state.showLimit = 100;
+      renderAll();
+    },
+    onSelectLink: (linkKey) => {
+      state.activeBucket = null;
+      state.activeLinkKey = linkKey;
+      state.showLimit = 100;
+      renderAll();
+    },
+  });
+
+  const timelineFlows = state.activeBucket || state.activeLinkKey ? tableFlows : thresholdFlows;
+  const bucketCount = state.hours <= 6 ? 12 : state.hours <= 24 ? 24 : state.hours <= 72 ? 18 : 28;
+  const timelineBuckets = buildTimelineBuckets(timelineFlows, {
+    fromTs: snap.fromTs,
+    toTs: snap.latestTs,
+    bucketCount,
+  });
+  renderTimeline($("timelineContainer"), timelineBuckets, {
+    hours: state.hours,
+    tooltipEl: $("timelineTooltip"),
+  });
+
+  renderMovesTable(tableFlows, token);
+  renderHoldersTable(supply.topHolders, token);
+
+  $("movesCount").textContent = String(tableFlows.length);
+  $("holdersCount").textContent = String(supply.topHolders.length);
+  $("footerStats").textContent = `${token.symbol} · ${formatCompactTokens(snap.totalSupply)} supply · precio ref. ${formatExactUsd(snap.priceUsd)}`;
+}
+
+function renderKpis(kpis, supply, snap) {
+  const tok = snap.token;
+  $("kpiSupplyUsd").textContent = formatCompactUsd(supply.totalSupplyUsd);
+  $("kpiSupplyUsd").title = formatExactUsd(supply.totalSupplyUsd);
+  $("kpiSupplyTokens").textContent = formatCompactTokens(supply.totalSupply, tok.symbol);
+  $("kpiPriceMeta").textContent = snap.sharePrice
+    ? `1 ${tok.symbol} = ${snap.sharePrice.toFixed(4)} ${tok.underlyingSymbol || "USD"}`
+    : `Ref. ${formatExactUsd(snap.priceUsd)}`;
+
+  const dexEl = $("kpiDexNet");
+  dexEl.textContent = formatCompactUsd(kpis.dexNetUsd, { signed: true });
+  dexEl.title = formatExactUsd(kpis.dexNetUsd, { signed: true });
+  dexEl.className = `kpi-value ${kpis.dexNetUsd > 0 ? "c-bull" : kpis.dexNetUsd < 0 ? "c-bear" : ""}`;
+  $("kpiDexSplit").innerHTML =
+    `<span class="c-bull">Compras ${formatCompactUsd(kpis.dexBuyUsd)}</span> · ` +
+    `<span class="c-bear">Ventas ${formatCompactUsd(kpis.dexSellUsd)}</span>`;
+
+  $("kpiDefiUsd").textContent = formatCompactUsd(supply.defiLockedTokens * snap.priceUsd);
+  $("kpiDefiShare").textContent = `${formatPct(supply.defiLockedShare)} del supply`;
+  const pNet = kpis.protocolNetUsd;
+  $("kpiDefiDelta").innerHTML =
+    `Flujo neto protocolos (${windowLabel(state.hours)}): ` +
+    `<strong class="${pNet >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(pNet, { signed: true })}</strong>`;
+
+  $("kpiThresholdLabel").textContent = state.minUsd > 0 ? `≥ ${formatCompactUsd(state.minUsd)}` : "Todos";
+  $("kpiVolUsd").textContent = formatCompactUsd(kpis.totalVolumeUsd);
+  $("kpiTxMeta").textContent = `${kpis.txCount} txs · ${kpis.eventCount} flujos`;
+}
+
+function renderSupplySection(supply, token) {
+  const bar = $("supplyBar");
+  const cards = $("supplyCards");
+  const tip = $("supplyTooltip");
+  bar.innerHTML = "";
+  cards.innerHTML = "";
+
+  for (const seg of supply.segments) {
+    const pct = Math.max(0.4, seg.share * 100);
+    const segEl = document.createElement("div");
+    segEl.className = `supply-seg${state.activeBucket && state.activeBucket !== seg.id ? " is-dimmed" : ""}`;
+    segEl.style.width = `${pct}%`;
+    segEl.style.background = seg.color;
+    segEl.setAttribute("title", `${seg.label}: ${formatCompactUsd(seg.usdValue)} (${formatPct(seg.share)})`);
+
+    segEl.addEventListener("mousemove", (ev) => {
+      const topList = seg.topEntities
+        .slice(0, 3)
+        .map((e) => `<span>${escapeHtml(e.label)}</span><strong>${formatCompactTokens(e.balance)}</strong>`)
+        .join("");
+      tip.innerHTML = `
+        <div class="tip-title">${escapeHtml(seg.label)}</div>
+        <div class="tip-grid">
+          <span>Posición actual</span><strong>${formatExactUsd(seg.usdValue)}</strong>
+          <span>Tokens</span><strong>${formatCompactTokens(seg.balance, token.symbol)}</strong>
+          <span>% del supply</span><strong>${formatPct(seg.share)}</strong>
+          <span>Cambio (${windowLabel(state.hours)})</span><strong class="${seg.deltaUsd >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(seg.deltaUsd, { signed: true })}</strong>
+          ${topList}
+        </div>
+      `;
+      tip.classList.add("is-visible");
+      const rect = bar.parentElement.getBoundingClientRect();
+      const relX = ev.clientX - rect.left;
+      const tipW = tip.offsetWidth || 240;
+      const left = relX + 12 + tipW > rect.width ? Math.max(4, relX - tipW - 12) : relX + 12;
+      tip.style.transform = `translate(${Math.round(left)}px, 28px)`;
+    });
+    segEl.addEventListener("mouseleave", () => tip.classList.remove("is-visible"));
+    segEl.addEventListener("click", () => toggleBucketFilter(seg.id));
+    bar.appendChild(segEl);
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `supply-card${state.activeBucket === seg.id ? " is-active" : ""}`;
+    const hasDelta = Math.abs(seg.deltaUsd) >= 500;
+    const deltaHtml = hasDelta
+      ? `<span class="delta-pill ${seg.deltaUsd > 0 ? "is-pos" : "is-neg"}">${formatCompactUsd(seg.deltaUsd, { signed: true })}</span>`
+      : `<span class="c-muted">sin cambio</span>`;
+
+    card.innerHTML = `
+      <div class="supply-card-head">
+        <span class="supply-card-name"><i class="swatch" style="background:${seg.color}"></i>${escapeHtml(seg.shortLabel)}</span>
+        <span class="supply-card-pct">${formatPct(seg.share)}</span>
+      </div>
+      <div class="supply-card-val" title="${formatExactUsd(seg.usdValue)}">${formatCompactUsd(seg.usdValue)}</div>
+      <div class="supply-card-meta">
+        <span title="${formatExactTokens(seg.balance, token.symbol)}">${formatCompactTokens(seg.balance)}</span>
+        ${deltaHtml}
+      </div>
+    `;
+    card.addEventListener("click", () => toggleBucketFilter(seg.id));
+    cards.appendChild(card);
+  }
+}
+
+function toggleBucketFilter(bucketId) {
+  state.activeLinkKey = null;
+  state.activeBucket = state.activeBucket === bucketId ? null : bucketId;
+  state.showLimit = 100;
+  renderAll();
+}
+
+function renderActiveFilterBanner() {
+  const bar = $("activeFilterBar");
+  const txt = $("activeFilterText");
+  if (state.activeLinkKey) {
+    const [src, dst] = state.activeLinkKey.split("->");
+    txt.textContent = `Filtrando por flujo: ${BUCKETS[src]?.label || src} ↔ ${BUCKETS[dst]?.label || dst}`;
+    bar.hidden = false;
+  } else if (state.activeBucket) {
+    txt.textContent = `Filtrando por protocolo: ${BUCKETS[state.activeBucket]?.label || state.activeBucket}`;
+    bar.hidden = false;
+  } else {
+    bar.hidden = true;
+  }
+}
+
+function renderMovesTable(flows, token) {
+  const tbody = $("movesBody");
+  const footer = $("movesFooter");
+  if (!flows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No hay movimientos que coincidan con el filtro actual.</td></tr>`;
+    footer.innerHTML = "";
+    return;
+  }
+
+  const slice = flows.slice(0, state.showLimit);
+  tbody.innerHTML = slice
+    .map((f) => {
+      const fromColor = BUCKETS[f.fromBucket]?.color || "#94a3b8";
+      const toColor = BUCKETS[f.toBucket]?.color || "#94a3b8";
+      const hopsBadge = f.hopsCollapsed > 0 ? `<span class="hops-tag" title="${f.hopsCollapsed} saltos de router/contrato colapsados">-${f.hopsCollapsed}h</span>` : "";
+      return `
+        <tr>
+          <td title="${formatTimestampArg(f.timestamp)}">
+            <div>${formatRelativeTime(f.timestamp)}</div>
+            <span class="entity-sub">${formatTimestampArg(f.timestamp)}</span>
+          </td>
+          <td>
+            <span class="action-badge tone-${f.tone}">${escapeHtml(f.actionLabel)}</span>
+          </td>
+          <td>
+            <a class="entity-link" href="${CHAIN.explorer}/address/${f.from}" target="_blank" rel="noopener">
+              <i class="swatch" style="background:${fromColor}"></i>
+              <span>${escapeHtml(f.fromLabel)}<span class="entity-sub">${shortAddr(f.from)}</span></span>
+            </a>
+          </td>
+          <td class="c-muted">→</td>
+          <td>
+            <a class="entity-link" href="${CHAIN.explorer}/address/${f.to}" target="_blank" rel="noopener">
+              <i class="swatch" style="background:${toColor}"></i>
+              <span>${escapeHtml(f.toLabel)}<span class="entity-sub">${shortAddr(f.to)}</span></span>
+            </a>
+          </td>
+          <td class="num" title="${formatExactTokens(f.amount, token.symbol)}">${formatCompactTokens(f.amount, token.symbol)}</td>
+          <td class="num" title="${formatExactUsd(f.usdValue)}"><strong>${formatCompactUsd(f.usdValue)}</strong></td>
+          <td class="num">
+            <a class="tx-link" href="${CHAIN.explorer}/tx/${f.txHash}" target="_blank" rel="noopener">${f.txHash.slice(0, 6)}… ↗</a>${hopsBadge}
+          </td>
+        </tr>`;
+    })
+    .join("");
+
+  if (flows.length > state.showLimit) {
+    footer.innerHTML = `<span>Mostrando ${slice.length} de ${flows.length} movimientos</span><button type="button" class="btn-ghost" id="showMoreBtn">Mostrar más (+100)</button>`;
+    $("showMoreBtn").addEventListener("click", () => {
+      state.showLimit += 100;
+      renderAll();
+    });
+  } else {
+    footer.innerHTML = `<span>Mostrando ${flows.length} movimiento${flows.length === 1 ? "" : "s"}</span>`;
+  }
+}
+
+function renderHoldersTable(holders, token) {
+  const tbody = $("holdersBody");
+  const filtered = state.activeBucket
+    ? holders.filter((h) => h.bucket === state.activeBucket)
+    : holders;
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No hay posiciones grandes registradas para este filtro.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((h, i) => {
+      const pctWidth = Math.min(100, Math.max(1.5, h.share * 100));
+      const hasDelta = Math.abs(h.deltaUsd) >= 100;
+      const deltaCell = hasDelta
+        ? `<span class="${h.deltaUsd > 0 ? "c-bull" : "c-bear"}" title="${formatExactUsd(h.deltaUsd, { signed: true })}">${formatCompactUsd(h.deltaUsd, { signed: true })}</span>`
+        : `<span class="c-muted">—</span>`;
+      return `
+        <tr>
+          <td class="c-muted">${i + 1}</td>
+          <td>
+            <a class="entity-link" href="${CHAIN.explorer}/address/${h.address}" target="_blank" rel="noopener">
+              <i class="swatch" style="background:${h.color}"></i>
+              <span>${escapeHtml(h.label)}<span class="entity-sub">${h.address}</span></span>
+            </a>
+          </td>
+          <td><span class="kind-pill">${escapeHtml(h.kind)}</span></td>
+          <td class="num" title="${formatExactTokens(h.balance, token.symbol)}">${formatCompactTokens(h.balance, token.symbol)}</td>
+          <td class="num" title="${formatExactUsd(h.usdValue)}"><strong>${formatCompactUsd(h.usdValue)}</strong></td>
+          <td class="share-cell">
+            <div>${formatPct(h.share)}</div>
+            <div class="share-bar-bg"><div class="share-bar-fill" style="width:${pctWidth}%;background:${h.color}"></div></div>
+          </td>
+          <td class="num">${deltaCell}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+/* Custom ERC-20 Modal */
+function openCustomModal() {
+  $("customModalError").hidden = true;
+  $("customAddressInput").value = "";
+  $("customModal").hidden = false;
+  setTimeout(() => $("customAddressInput").focus(), 20);
+}
+
+function closeCustomModal() {
+  $("customModal").hidden = true;
+}
+
+function bindEvents() {
+  $("windowGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-hours]");
+    if (!btn) return;
+    const hrs = Number(btn.dataset.hours);
+    if (hrs === state.hours) return;
+    state.hours = hrs;
+    $("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.hours) === hrs));
+    loadAndRender();
+  });
+
+  $("minUsdGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-min]");
+    if (!btn) return;
+    state.minUsd = Number(btn.dataset.min);
+    state.showLimit = 100;
+    $("minUsdGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.min) === state.minUsd));
+    renderAll();
+  });
+
+  $("flowModeGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mode]");
+    if (!btn) return;
+    state.flowMode = btn.dataset.mode;
+    $("flowModeGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", p.dataset.mode === state.flowMode));
+    renderAll();
+  });
+
+  $("defiOnlyToggle").addEventListener("change", (e) => {
+    state.defiOnly = e.target.checked;
+    renderAll();
+  });
+
+  $("clearFilterBtn").addEventListener("click", () => {
+    state.activeBucket = null;
+    state.activeLinkKey = null;
+    renderAll();
+  });
+
+  $("refreshBtn").addEventListener("click", () => loadAndRender({ forceRefresh: true }));
+
+  $("jumpHoldersBtn").addEventListener("click", () => {
+    switchTab("holders");
+    $("detailSection").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  $("actionFilterRow").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    state.actionGroup = btn.dataset.action;
+    state.showLimit = 100;
+    $("actionFilterRow").querySelectorAll(".chip").forEach((c) => c.classList.toggle("is-active", c.dataset.action === state.actionGroup));
+    renderAll();
+  });
+
+  $("searchInput").addEventListener("input", (e) => {
+    state.search = e.target.value;
+    state.showLimit = 100;
+    renderAll();
+  });
+
+  $("sortSelect").addEventListener("change", (e) => {
+    state.sortBy = e.target.value;
+    renderAll();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!$("customModal").hidden) {
+        closeCustomModal();
+      } else if (state.activeBucket || state.activeLinkKey) {
+        state.activeBucket = null;
+        state.activeLinkKey = null;
+        renderAll();
+      }
+    }
+  });
+
+  // Modal events
+  $("closeModalBtn").addEventListener("click", closeCustomModal);
+  $("cancelModalBtn").addEventListener("click", closeCustomModal);
+  $("customModal").addEventListener("click", (e) => {
+    if (e.target === $("customModal")) closeCustomModal();
+  });
+  $("customTokenForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("customModalError");
+    const submitBtn = $("submitCustomBtn");
+    errEl.hidden = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Verificando…";
+    try {
+      const meta = await fetchCustomTokenMeta($("customAddressInput").value);
+      saveCustomToken(meta);
+      state.tokenId = meta.id;
+      state.activeBucket = null;
+      state.activeLinkKey = null;
+      closeCustomModal();
+      renderTokenSwitcher();
+      loadAndRender({ forceRefresh: true });
+    } catch (err) {
+      errEl.textContent = err?.message || "No se pudo leer el token ERC-20";
+      errEl.hidden = false;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Cargar token";
+    }
+  });
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  $("paneMoves").hidden = tab !== "moves";
+  $("movesTools").hidden = tab !== "moves";
+  $("paneHolders").hidden = tab !== "holders";
+}
+
+// Init
+parseInitialHash();
+$("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.hours) === state.hours));
+renderTokenSwitcher();
+bindEvents();
+loadAndRender();

@@ -1,0 +1,15 @@
+{
+  "name": "token-flow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Visualizador de flujos DeFi y distribución de supply on-chain (apxUSD, apyUSD y tokens ERC-20)",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build-worker.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
