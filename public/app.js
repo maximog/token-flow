@@ -9,8 +9,14 @@ import {
   buildTimelineBuckets,
   buildSupplyDistribution,
   pairApxUsdcRedemptions,
+  extractExecutionPrice,
 } from "./flow-engine.js";
-import { loadTokenSnapshot, fetchCustomTokenMeta, loadApxRedemptions } from "./rpc.js";
+import {
+  loadTokenSnapshot,
+  fetchCustomTokenMeta,
+  loadApxRedemptions,
+  fetchTxReceiptLogsBatch,
+} from "./rpc.js";
 import { renderSankey } from "./sankey.js";
 import { renderTimeline } from "./timeline.js";
 import {
@@ -102,6 +108,8 @@ function windowLabel(hours) {
 }
 
 let loadSeq = 0;
+let priceSeq = 0;
+const execPriceByFlowId = new Map(); // flow.id -> result | null (cached per flow leg)
 
 function setStatus(text, kind = "ok") {
   $("statusText").textContent = text;
@@ -423,11 +431,74 @@ function renderActiveFilterBanner() {
   }
 }
 
+function formatExecPriceCell(flow, token) {
+  if (flow.action !== "dex_buy" && flow.action !== "dex_sell") {
+    return `<span class="c-muted">—</span>`;
+  }
+  if (!execPriceByFlowId.has(flow.id)) {
+    return `<span class="c-muted" title="Leyendo receipt on-chain…">…</span>`;
+  }
+  const info = execPriceByFlowId.get(flow.id);
+  if (!info) return `<span class="c-muted">—</span>`;
+  if (info.kind === "lp") {
+    return `<span class="lp-pill" title="Movimiento de liquidez (${formatCompactTokens(info.quoteAmount, info.quoteSymbol)})">${escapeHtml(info.label)}</span>`;
+  }
+  const priceStr = `${info.price.toFixed(4)} ${escapeHtml(info.quoteSymbol)}`;
+  const tip = `${formatExactTokens(info.quoteAmount, info.quoteSymbol)} / ${formatExactTokens(flow.amount, token.symbol)}`;
+  let subHtml = "";
+  if (Number.isFinite(info.diffPct)) {
+    const sign = info.diffPct > 0 ? "+" : "−";
+    const cls = info.diffPct < -0.05 ? "c-bear" : info.diffPct > 0.05 ? "c-bull" : "c-muted";
+    const refTag = token.priceMode === "erc4626" ? " vs fair" : "";
+    subHtml = `<span class="price-sub ${cls}">${sign}${Math.abs(info.diffPct).toFixed(2)}%${refTag}</span>`;
+  }
+  return `<div class="price-main" title="${escapeHtml(tip)}">${priceStr}</div>${subHtml}`;
+}
+
+async function enrichVisibleDexPrices(slice, snap) {
+  const token = snap.token;
+  const needed = slice.filter(
+    (f) => (f.action === "dex_buy" || f.action === "dex_sell") && !execPriceByFlowId.has(f.id)
+  );
+  if (!needed.length) return;
+
+  const myPriceSeq = ++priceSeq;
+  const txHashes = [...new Set(needed.map((f) => f.txHash))];
+  const logsByTx = await fetchTxReceiptLogsBatch(txHashes);
+
+  const refPrice =
+    token.priceMode === "erc4626" && Number.isFinite(snap.sharePrice)
+      ? snap.sharePrice
+      : token.priceMode === "peg_usd"
+        ? 1
+        : null;
+
+  for (const f of needed) {
+    const logs = logsByTx.get(f.txHash);
+    if (!logs) {
+      execPriceByFlowId.set(f.id, null);
+      continue;
+    }
+    const parsed = extractExecutionPrice(f, logs, {
+      tokenAddress: token.address,
+      referencePrice: refPrice,
+    });
+    execPriceByFlowId.set(f.id, parsed);
+  }
+
+  // Update visible DOM cells in-place without re-rendering the whole page
+  if (myPriceSeq !== priceSeq || state.snapshot !== snap) return;
+  for (const f of needed) {
+    const cell = document.querySelector(`[data-price-id="${CSS.escape(f.id)}"]`);
+    if (cell) cell.innerHTML = formatExecPriceCell(f, token);
+  }
+}
+
 function renderMovesTable(flows, token) {
   const tbody = $("movesBody");
   const footer = $("movesFooter");
   if (!flows.length) {
-    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No hay movimientos que coincidan con el filtro actual.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">No hay movimientos que coincidan con el filtro actual.</td></tr>`;
     footer.innerHTML = "";
     return;
   }
@@ -461,6 +532,7 @@ function renderMovesTable(flows, token) {
             </a>
           </td>
           <td class="num" title="${formatExactTokens(f.amount, token.symbol)}">${formatCompactTokens(f.amount, token.symbol)}</td>
+          <td class="num" data-price-id="${escapeHtml(f.id)}">${formatExecPriceCell(f, token)}</td>
           <td class="num" title="${formatExactUsd(f.usdValue)}"><strong>${formatCompactUsd(f.usdValue)}</strong></td>
           <td class="num">
             <a class="tx-link" href="${CHAIN.explorer}/tx/${f.txHash}" target="_blank" rel="noopener">${f.txHash.slice(0, 6)}… ↗</a>${hopsBadge}
@@ -477,6 +549,11 @@ function renderMovesTable(flows, token) {
     });
   } else {
     footer.innerHTML = `<span>Mostrando ${flows.length} movimiento${flows.length === 1 ? "" : "s"}</span>`;
+  }
+
+  // Progressively resolve exact DEX execution prices from tx receipts in background batches
+  if (state.snapshot) {
+    enrichVisibleDexPrices(slice, state.snapshot);
   }
 }
 

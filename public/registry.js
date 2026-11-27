@@ -18,6 +18,21 @@ export const APYX_CONTRACTS = {
   treasuryBurnSafe: "0xf9862efc1704ac05e687f66e5cd8c130e5663ce2", // Safe que ejecuta quemas periódicas de apxUSD
 };
 
+// Known quote tokens used to compute exact DEX execution prices from transaction receipts.
+export const QUOTE_TOKENS = {
+  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": { symbol: "USDC", decimals: 6, isUsdPeg: true },
+  "0xdac17f958d2ee523a2206206994597c13d831ec7": { symbol: "USDT", decimals: 6, isUsdPeg: true },
+  "0x6b175474e89094c44da98b954eedeac495271d0f": { symbol: "DAI", decimals: 18, isUsdPeg: true },
+  "0xdc035d45d973e3ec169d2276ddab16f1e407384f": { symbol: "USDS", decimals: 18, isUsdPeg: true },
+  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3": { symbol: "USDe", decimals: 18, isUsdPeg: true },
+  "0xf939e0a03fb07f59a73314e73794be0e57ac1b4e": { symbol: "crvUSD", decimals: 18, isUsdPeg: true },
+  "0x6c3ea9036406852006290770bedfcaba0e23a0e8": { symbol: "PYUSD", decimals: 6, isUsdPeg: true },
+  "0x40d16fc0246ad3160ccc09b8d0d3a2cd28ae6c2f": { symbol: "GHO", decimals: 18, isUsdPeg: true },
+  "0x8292bb45bf1ee4d140127049757c2e0ff06317ed": { symbol: "RLUSD", decimals: 6, isUsdPeg: true },
+  "0x98a878b1cd98131b271883b390f68d2c90674665": { symbol: "apxUSD", decimals: 18, isUsdPeg: false },
+  "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a": { symbol: "apyUSD", decimals: 18, isUsdPeg: false },
+};
+
 export const TOKENS = {
   apyUSD: {
     id: "apyUSD",
