@@ -16,9 +16,11 @@ import {
   fetchCustomTokenMeta,
   loadApxRedemptions,
   fetchTxReceiptLogsBatch,
+  loadDexPriceHistory,
 } from "./rpc.js";
 import { renderSankey } from "./sankey.js";
 import { renderTimeline } from "./timeline.js";
+import { renderPriceChart, computePriceStats } from "./price-chart.js";
 import {
   shortAddr,
   formatCompactUsd,
@@ -26,12 +28,22 @@ import {
   formatCompactTokens,
   formatExactTokens,
   formatPct,
+  formatDexPrice,
   formatTimestampArg,
   formatRelativeTime,
   escapeHtml,
 } from "./format.js";
 
 const CUSTOM_TOKENS_KEY = "tokenflow.customTokens.v1";
+const PRICE_EXPANDED_KEY = "tokenflow.priceExpanded.v1";
+
+function loadSavedPriceExpanded() {
+  try {
+    return localStorage.getItem(PRICE_EXPANDED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 const state = {
   tokens: loadTokenCatalog(),
@@ -49,6 +61,13 @@ const state = {
   showLimit: 100,
   redemptionMinApx: 250_000,
   redemptionsData: null,
+  // Independent DEX Price Chart state
+  priceExpanded: loadSavedPriceExpanded(),
+  priceRange: "7d",
+  apyQuote: "USDC", // "USDC" | "apxUSD"
+  priceSeries: null,
+  priceLoading: false,
+  priceError: null,
   loading: false,
   snapshot: null,
   collapsed: null,
@@ -109,7 +128,220 @@ function windowLabel(hours) {
 
 let loadSeq = 0;
 let priceSeq = 0;
+let chartSeq = 0;
 const execPriceByFlowId = new Map(); // flow.id -> result | null (cached per flow leg)
+
+function effectivePriceQuote(token) {
+  if (token.id === "apyUSD") return state.apyQuote === "apxUSD" ? "apxUSD" : "USDC";
+  if (token.id === "apxUSD") return "USDC";
+  return "USD";
+}
+
+function setPriceExpanded(expanded) {
+  state.priceExpanded = Boolean(expanded);
+  try {
+    localStorage.setItem(PRICE_EXPANDED_KEY, state.priceExpanded ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+  syncPricePanelChrome();
+  if (state.priceExpanded) {
+    const token = currentToken();
+    const quote = effectivePriceQuote(token);
+    const s = state.priceSeries;
+    if (!s || s.tokenId !== token.id || s.quote !== quote || s.rangeId !== state.priceRange) {
+      loadAndRenderPriceChart();
+    } else {
+      renderPricePanel();
+    }
+  }
+}
+
+function syncPricePanelChrome() {
+  const token = currentToken();
+  const quote = effectivePriceQuote(token);
+  const panel = $("priceSection");
+  const toggleBar = $("priceToggleBar");
+  const body = $("priceChartBody");
+  const hint = $("priceToggleHint");
+  const quoteWrap = $("priceQuoteWrap");
+
+  panel.classList.toggle("is-expanded", state.priceExpanded);
+  toggleBar.setAttribute("aria-expanded", String(state.priceExpanded));
+  body.hidden = !state.priceExpanded;
+  hint.textContent = state.priceExpanded ? "Ocultar gráfico" : "Expandir gráfico";
+
+  $("pricePairLabel").textContent = `${token.symbol} / ${quote}`;
+  quoteWrap.hidden = token.id !== "apyUSD";
+
+  $("priceQuoteGroup")
+    .querySelectorAll(".pill")
+    .forEach((p) => p.classList.toggle("is-active", p.dataset.quote === state.apyQuote));
+  $("priceRangeGroup")
+    .querySelectorAll(".pill")
+    .forEach((p) => p.classList.toggle("is-active", p.dataset.range === state.priceRange));
+
+  renderPriceHeaderSpot(token, quote);
+}
+
+function renderPriceHeaderSpot(token, quote) {
+  const spotEl = $("priceSpotBadge");
+  const chgEl = $("priceChangeBadge");
+  const s = state.priceSeries;
+  const matchesSeries =
+    s && s.tokenId === token.id && s.quote === quote && s.rangeId === state.priceRange && s.points?.length >= 2;
+
+  if (matchesSeries) {
+    const stats = computePriceStats(s.points);
+    spotEl.textContent = formatDexPrice(stats.last, quote);
+    const sign = stats.changePct > 0 ? "+" : stats.changePct < 0 ? "−" : "";
+    chgEl.textContent = `${sign}${Math.abs(stats.changePct).toFixed(2)}% (${s.rangeId})`;
+    chgEl.className = `price-change-pill ${stats.changePct > 0.02 ? "is-pos" : stats.changePct < -0.02 ? "is-neg" : "is-flat"}`;
+    chgEl.hidden = false;
+    return;
+  }
+
+  // Fallback to live spot price already fetched in snapshot (zero extra requests while collapsed)
+  const snap = state.snapshot?.token?.id === token.id ? state.snapshot : null;
+  let spotVal = null;
+  if (snap) {
+    if (token.id === "apxUSD") {
+      spotVal = snap.dexSpot?.usdc ?? snap.dexSpot?.usd ?? snap.priceUsd;
+    } else if (token.id === "apyUSD") {
+      spotVal = quote === "apxUSD" ? snap.dexSpot?.apx ?? null : snap.dexSpot?.usd ?? null;
+    } else {
+      spotVal = snap.dexSpot?.usd ?? snap.priceUsd;
+    }
+  }
+  spotEl.textContent = Number.isFinite(spotVal) && spotVal > 0 ? formatDexPrice(spotVal, quote) : "—";
+  chgEl.hidden = true;
+}
+
+function getPriceRefLine(token, quote) {
+  if (token.id === "apxUSD" && quote === "USDC") {
+    return { value: 1.0, label: "Peg" };
+  }
+  if (
+    token.id === "apyUSD" &&
+    quote === "apxUSD" &&
+    state.snapshot?.token?.id === "apyUSD" &&
+    Number.isFinite(state.snapshot.sharePrice) &&
+    state.snapshot.sharePrice > 0
+  ) {
+    return { value: state.snapshot.sharePrice, label: "Fair NAV" };
+  }
+  return null;
+}
+
+function renderPricePanel() {
+  const token = currentToken();
+  const quote = effectivePriceQuote(token);
+  syncPricePanelChrome();
+  if (!state.priceExpanded) return;
+
+  const container = $("priceChartContainer");
+  const lowEl = $("priceStatLow");
+  const highEl = $("priceStatHigh");
+  const refWrap = $("priceStatRefWrap");
+  const refLabel = $("priceStatRefLabel");
+  const refVal = $("priceStatRefVal");
+  const srcChip = $("priceSourceChip");
+
+  if (state.priceLoading) {
+    container.innerHTML = `<div class="price-empty">Cargando precio DEX (${escapeHtml(token.symbol)} / ${escapeHtml(quote)} · ${escapeHtml(state.priceRange)})…</div>`;
+    lowEl.textContent = "—";
+    highEl.textContent = "—";
+    refWrap.hidden = true;
+    return;
+  }
+
+  if (state.priceError) {
+    container.innerHTML = `<div class="price-empty">${escapeHtml(state.priceError)}</div>`;
+    lowEl.textContent = "—";
+    highEl.textContent = "—";
+    refWrap.hidden = true;
+    return;
+  }
+
+  const s = state.priceSeries;
+  if (!s || s.tokenId !== token.id || s.quote !== quote || s.rangeId !== state.priceRange) {
+    return;
+  }
+
+  const stats = computePriceStats(s.points);
+  const refLine = getPriceRefLine(token, quote);
+
+  if (stats) {
+    lowEl.textContent = formatDexPrice(stats.min);
+    highEl.textContent = formatDexPrice(stats.max);
+    if (refLine && refLine.value > 0) {
+      const diffPct = ((stats.last - refLine.value) / refLine.value) * 100;
+      const sign = diffPct > 0 ? "+" : diffPct < 0 ? "−" : "";
+      const cls = diffPct < -0.05 ? "c-bear" : diffPct > 0.05 ? "c-bull" : "c-muted";
+      refLabel.textContent = `vs ${refLine.label}`;
+      refVal.innerHTML = `<span class="${cls}">${sign}${Math.abs(diffPct).toFixed(2)}%</span>`;
+      refVal.title = `${refLine.label}: ${formatDexPrice(refLine.value, quote)}`;
+      refWrap.hidden = false;
+    } else {
+      refWrap.hidden = true;
+    }
+  } else {
+    lowEl.textContent = "—";
+    highEl.textContent = "—";
+    refWrap.hidden = true;
+  }
+
+  srcChip.textContent = s.source || "DEX";
+  if (s.poolUrl) {
+    srcChip.href = s.poolUrl;
+    srcChip.style.pointerEvents = "";
+  } else {
+    srcChip.removeAttribute("href");
+    srcChip.style.pointerEvents = "none";
+  }
+
+  renderPriceChart(container, s, {
+    quote,
+    rangeId: state.priceRange,
+    refLine,
+    tooltipEl: $("priceTooltip"),
+    accent: token.accent || "#38bdf8",
+  });
+}
+
+async function loadAndRenderPriceChart({ forceRefresh = false } = {}) {
+  const mySeq = ++chartSeq;
+  const token = currentToken();
+  const quote = effectivePriceQuote(token);
+  const rangeId = state.priceRange;
+
+  state.priceLoading = true;
+  state.priceError = null;
+  renderPricePanel();
+
+  try {
+    const topPoolAddress =
+      state.snapshot?.token?.id === token.id ? state.snapshot?.dexSpot?.topPoolAddress : null;
+    const series = await loadDexPriceHistory(token, {
+      rangeId,
+      quote,
+      topPoolAddress,
+      forceRefresh,
+    });
+    if (mySeq !== chartSeq || token.id !== state.tokenId || rangeId !== state.priceRange || quote !== effectivePriceQuote(currentToken())) {
+      return;
+    }
+    state.priceSeries = series;
+    state.priceLoading = false;
+    renderPricePanel();
+  } catch (err) {
+    if (mySeq !== chartSeq) return;
+    console.error(err);
+    state.priceLoading = false;
+    state.priceError = `No se pudo cargar el precio DEX: ${err?.message || err}`;
+    renderPricePanel();
+  }
+}
 
 function setStatus(text, kind = "ok") {
   $("statusText").textContent = text;
@@ -148,8 +380,12 @@ function renderTokenSwitcher() {
       state.activeBucket = null;
       state.activeLinkKey = null;
       state.showLimit = 100;
+      state.priceSeries = null;
+      state.priceError = null;
       renderTokenSwitcher();
+      syncPricePanelChrome();
       loadAndRender();
+      if (state.priceExpanded) loadAndRenderPriceChart();
     });
     wrap.appendChild(btn);
   }
@@ -272,6 +508,7 @@ function renderAll() {
   }
 
   renderKpis(kpis, supply, snap);
+  renderPricePanel();
   renderSupplySection(supply, token);
   renderActiveFilterBanner();
 
@@ -772,7 +1009,39 @@ function bindEvents() {
     renderAll();
   });
 
-  $("refreshBtn").addEventListener("click", () => loadAndRender({ forceRefresh: true }));
+  $("refreshBtn").addEventListener("click", () => {
+    loadAndRender({ forceRefresh: true });
+    if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
+  });
+
+  // Expandable DEX Price Chart events (independent of top Ventana selector)
+  $("priceToggleBar").addEventListener("click", () => setPriceExpanded(!state.priceExpanded));
+  $("priceToggleBar").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setPriceExpanded(!state.priceExpanded);
+    }
+  });
+
+  $("priceRangeGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-range]");
+    if (!btn) return;
+    const range = btn.dataset.range;
+    if (!range || range === state.priceRange) return;
+    state.priceRange = range;
+    syncPricePanelChrome();
+    loadAndRenderPriceChart();
+  });
+
+  $("priceQuoteGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quote]");
+    if (!btn) return;
+    const quote = btn.dataset.quote;
+    if (!quote || quote === state.apyQuote) return;
+    state.apyQuote = quote;
+    syncPricePanelChrome();
+    loadAndRenderPriceChart();
+  });
 
   $("jumpHoldersBtn").addEventListener("click", () => {
     switchTab("holders");
@@ -834,9 +1103,13 @@ function bindEvents() {
       state.tokenId = meta.id;
       state.activeBucket = null;
       state.activeLinkKey = null;
+      state.priceSeries = null;
+      state.priceError = null;
       closeCustomModal();
       renderTokenSwitcher();
+      syncPricePanelChrome();
       loadAndRender({ forceRefresh: true });
+      if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
     } catch (err) {
       errEl.textContent = err?.message || "No se pudo leer el token ERC-20";
       errEl.hidden = false;
@@ -863,5 +1136,7 @@ function switchTab(tab) {
 parseInitialHash();
 $("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.hours) === state.hours));
 renderTokenSwitcher();
+syncPricePanelChrome();
 bindEvents();
 loadAndRender();
+if (state.priceExpanded) loadAndRenderPriceChart();

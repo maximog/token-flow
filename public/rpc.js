@@ -209,15 +209,31 @@ async function fetchExternalEnrichment(token, { forceRefresh = false } = {}) {
 
   const dynamicEntities = prev ? { ...prev.dynamicEntities } : {};
   let dexPriceUsd = null;
+  let dexSpotUsdc = null;
+  let dexSpotApx = null;
+  let topPoolAddress = null;
 
   // 1. DexScreener pairs -> label pools & extract spot price
   const pairs = Array.isArray(dsRes) ? dsRes : [];
   pairs.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
   for (const p of pairs) {
-    if (dexPriceUsd === null && p.baseToken?.address?.toLowerCase() === addr && Number(p.priceUsd) > 0) {
-      dexPriceUsd = Number(p.priceUsd);
+    const baseAddr = p.baseToken?.address?.toLowerCase();
+    const quoteAddr = p.quoteToken?.address?.toLowerCase();
+    if (baseAddr === addr) {
+      if (dexPriceUsd === null && Number(p.priceUsd) > 0) {
+        dexPriceUsd = Number(p.priceUsd);
+      }
+      if (dexSpotUsdc === null && quoteAddr === APYX_CONTRACTS.usdc && Number(p.priceNative) > 0) {
+        dexSpotUsdc = Number(p.priceNative);
+      }
+      if (dexSpotApx === null && quoteAddr === APYX_CONTRACTS.apxUSD && Number(p.priceNative) > 0) {
+        dexSpotApx = Number(p.priceNative);
+      }
     }
     const pairAddr = p.pairAddress?.toLowerCase();
+    if (!topPoolAddress && pairAddr && /^0x[a-f0-9]{40,64}$/.test(pairAddr)) {
+      topPoolAddress = pairAddr;
+    }
     // Skip 32-byte Uniswap v4 poolIds (only register 20-byte pool contracts)
     if (pairAddr && /^0x[a-f0-9]{40}$/.test(pairAddr)) {
       const dexId = (p.dexId || "dex").toLowerCase();
@@ -284,10 +300,17 @@ async function fetchExternalEnrichment(token, { forceRefresh = false } = {}) {
   const finalBlockscoutHolders =
     blockscoutHolders.length > 0 ? blockscoutHolders : prev?.blockscoutHolders || [];
   const finalDexPriceUsd = dexPriceUsd ?? prev?.dexPriceUsd ?? null;
+  const dexSpot = {
+    usd: finalDexPriceUsd,
+    usdc: dexSpotUsdc ?? prev?.dexSpot?.usdc ?? finalDexPriceUsd,
+    apx: dexSpotApx ?? prev?.dexSpot?.apx ?? null,
+    topPoolAddress: topPoolAddress ?? prev?.dexSpot?.topPoolAddress ?? null,
+  };
 
   const result = {
     dynamicEntities,
     dexPriceUsd: finalDexPriceUsd,
+    dexSpot,
     blockscoutHolders: finalBlockscoutHolders,
   };
   enrichmentCache.set(addr, result);
@@ -584,6 +607,7 @@ export async function loadTokenSnapshot(token, hours = 24, { forceRefresh = fals
     totalSupply,
     priceUsd,
     sharePrice,
+    dexSpot: enrichment.dexSpot,
     holders,
     transfers,
     dynamicEntities: enrichment.dynamicEntities,
@@ -755,6 +779,409 @@ export async function fetchTxReceiptLogsBatch(
     if (receiptLogsCache.has(h)) out.set(h, receiptLogsCache.get(h));
   }
   return out;
+}
+
+// ============================================================================
+// DEX Historical Price Series (Curve Prices API primary + DefiLlama/GeckoTerminal fallback)
+// ============================================================================
+
+export const PRICE_INTERVALS = {
+  "6h": {
+    id: "6h",
+    label: "6h",
+    seconds: 6 * 3600,
+    curveAgg: 5,
+    curveUnit: "minute",
+    llamaPeriod: "10m",
+    llamaSpan: 36,
+    gtTf: "minute",
+    gtAgg: 5,
+    gtLimit: 72,
+  },
+  "24h": {
+    id: "24h",
+    label: "24h",
+    seconds: 24 * 3600,
+    curveAgg: 15,
+    curveUnit: "minute",
+    llamaPeriod: "30m",
+    llamaSpan: 48,
+    gtTf: "minute",
+    gtAgg: 15,
+    gtLimit: 96,
+  },
+  "3d": {
+    id: "3d",
+    label: "3d",
+    seconds: 3 * 86400,
+    curveAgg: 1,
+    curveUnit: "hour",
+    llamaPeriod: "1h",
+    llamaSpan: 72,
+    gtTf: "hour",
+    gtAgg: 1,
+    gtLimit: 72,
+  },
+  "7d": {
+    id: "7d",
+    label: "7d",
+    seconds: 7 * 86400,
+    curveAgg: 1,
+    curveUnit: "hour",
+    llamaPeriod: "2h",
+    llamaSpan: 84,
+    gtTf: "hour",
+    gtAgg: 1,
+    gtLimit: 168,
+  },
+  "30d": {
+    id: "30d",
+    label: "30d",
+    seconds: 30 * 86400,
+    curveAgg: 4,
+    curveUnit: "hour",
+    llamaPeriod: "6h",
+    llamaSpan: 120,
+    gtTf: "hour",
+    gtAgg: 4,
+    gtLimit: 180,
+  },
+  "90d": {
+    id: "90d",
+    label: "90d",
+    seconds: 90 * 86400,
+    curveAgg: 1,
+    curveUnit: "day",
+    llamaPeriod: "1d",
+    llamaSpan: 90,
+    gtTf: "day",
+    gtAgg: 1,
+    gtLimit: 90,
+  },
+};
+
+const priceHistoryCache = new Map(); // key -> { fetchedAt, data }
+
+function sanitizeOhlcPoints(rawPoints) {
+  const out = [];
+  for (const p of rawPoints || []) {
+    const time = Number(p?.time);
+    const close = Number(p?.close);
+    if (!Number.isFinite(time) || !Number.isFinite(close) || close <= 0) continue;
+    const open = Number.isFinite(Number(p.open)) && Number(p.open) > 0 ? Number(p.open) : close;
+    const rawHigh = Number.isFinite(Number(p.high)) && Number(p.high) > 0 ? Number(p.high) : close;
+    const rawLow = Number.isFinite(Number(p.low)) && Number(p.low) > 0 ? Number(p.low) : close;
+    out.push({
+      time,
+      open,
+      high: Math.max(rawHigh, open, close),
+      low: Math.min(rawLow, open, close),
+      close,
+    });
+  }
+  out.sort((a, b) => a.time - b.time);
+  // Deduplicate identical timestamps (keep latest)
+  const dedup = [];
+  for (const pt of out) {
+    if (dedup.length && dedup[dedup.length - 1].time === pt.time) {
+      dedup[dedup.length - 1] = pt;
+    } else {
+      dedup.push(pt);
+    }
+  }
+  return dedup;
+}
+
+function findNearestPoint(sortedSeries, targetTime, maxDiffSec) {
+  if (!sortedSeries.length) return null;
+  let lo = 0;
+  let hi = sortedSeries.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedSeries[mid].time < targetTime) lo = mid + 1;
+    else hi = mid;
+  }
+  let best = sortedSeries[lo];
+  if (lo > 0) {
+    const prev = sortedSeries[lo - 1];
+    if (Math.abs(prev.time - targetTime) <= Math.abs(best.time - targetTime)) {
+      best = prev;
+    }
+  }
+  return Math.abs(best.time - targetTime) <= maxDiffSec ? best : null;
+}
+
+/**
+ * Multiply two OHLC series aligned by timestamp (e.g., apyUSD/apxUSD * apxUSD/USDC => apyUSD/USDC).
+ */
+export function composePriceSeries(primarySeries, bridgeSeries, { maxLagSec = 6 * 3600 } = {}) {
+  const aList = sanitizeOhlcPoints(primarySeries);
+  const bList = sanitizeOhlcPoints(bridgeSeries);
+  if (!aList.length || !bList.length) return [];
+
+  const bByTime = new Map(bList.map((p) => [p.time, p]));
+  const composed = [];
+  for (const a of aList) {
+    const b = bByTime.get(a.time) || findNearestPoint(bList, a.time, maxLagSec);
+    if (!b) continue;
+    const open = a.open * b.open;
+    const close = a.close * b.close;
+    const high = Math.max(a.high * b.high, open, close);
+    const low = Math.min(a.low * b.low, open, close);
+    composed.push({ time: a.time, open, high, low, close });
+  }
+  return composed;
+}
+
+/**
+ * Divide two price series aligned by timestamp (e.g., apyUSD_USD / apxUSD_USD => apyUSD/apxUSD).
+ */
+export function dividePriceSeries(numSeries, denSeries, { maxLagSec = 6 * 3600 } = {}) {
+  const aList = sanitizeOhlcPoints(numSeries);
+  const bList = sanitizeOhlcPoints(denSeries);
+  if (!aList.length || !bList.length) return [];
+
+  const bByTime = new Map(bList.map((p) => [p.time, p]));
+  const out = [];
+  for (const a of aList) {
+    const b = bByTime.get(a.time) || findNearestPoint(bList, a.time, maxLagSec);
+    if (!b || b.close <= 0) continue;
+    const open = b.open > 0 ? a.open / b.open : a.close / b.close;
+    const close = a.close / b.close;
+    const high = Math.max(b.low > 0 ? a.high / b.low : close, open, close);
+    const low = Math.min(b.high > 0 ? a.low / b.high : close, open, close);
+    out.push({ time: a.time, open, high, low, close });
+  }
+  return out;
+}
+
+async function fetchCurveOhlc(
+  poolAddress,
+  mainToken,
+  referenceToken,
+  interval,
+  { nowSec, forceRefresh = false, fetchFn = fetch } = {}
+) {
+  const end = nowSec || Math.floor(Date.now() / 1000);
+  const start = end - interval.seconds;
+  const qs = new URLSearchParams({
+    main_token: mainToken,
+    reference_token: referenceToken,
+    agg_number: String(interval.curveAgg),
+    agg_units: interval.curveUnit,
+    start: String(start),
+    end: String(end),
+  });
+  const url = `https://prices.curve.finance/v1/ohlc/ethereum/${poolAddress}?${qs.toString()}`;
+  const res = await fetchFn(url, forceRefresh ? { cache: "no-store" } : {});
+  if (!res.ok) throw new Error(`Curve Prices HTTP ${res.status}`);
+  const json = await res.json();
+  return sanitizeOhlcPoints(json?.data || []);
+}
+
+async function fetchLlamaSeries(addresses, interval, { nowSec, forceRefresh = false, fetchFn = fetch } = {}) {
+  const end = nowSec || Math.floor(Date.now() / 1000);
+  const start = end - interval.seconds;
+  const coins = addresses.map((a) => `ethereum:${a.toLowerCase()}`).join(",");
+  const qs = new URLSearchParams({
+    start: String(start),
+    span: String(interval.llamaSpan),
+    period: interval.llamaPeriod,
+  });
+  const url = `https://coins.llama.fi/chart/${coins}?${qs.toString()}`;
+  const res = await fetchFn(url, forceRefresh ? { cache: "no-store" } : {});
+  if (!res.ok) throw new Error(`DefiLlama HTTP ${res.status}`);
+  const json = await res.json();
+  const out = {};
+  for (const addr of addresses) {
+    const key = `ethereum:${addr.toLowerCase()}`;
+    const raw = json?.coins?.[key]?.prices || [];
+    out[addr.toLowerCase()] = sanitizeOhlcPoints(
+      raw.map((p) => ({ time: p.timestamp, open: p.price, high: p.price, low: p.price, close: p.price }))
+    );
+  }
+  return out;
+}
+
+async function fetchGeckoTerminalPoolOhlc(
+  poolAddress,
+  interval,
+  { currency = "usd", forceRefresh = false, fetchFn = fetch } = {}
+) {
+  if (!poolAddress) return [];
+  const qs = new URLSearchParams({
+    aggregate: String(interval.gtAgg),
+    limit: String(interval.gtLimit),
+    currency,
+    include_empty_intervals: "true",
+  });
+  const url = `https://api.geckoterminal.com/api/v2/networks/eth/pools/${poolAddress}/ohlcv/${interval.gtTf}?${qs.toString()}`;
+  const res = await fetchFn(url, forceRefresh ? { cache: "no-store" } : {});
+  if (!res.ok) throw new Error(`GeckoTerminal HTTP ${res.status}`);
+  const json = await res.json();
+  const list = json?.data?.attributes?.ohlcv_list || [];
+  return sanitizeOhlcPoints(
+    list.map(([time, open, high, low, close]) => ({ time, open, high, low, close }))
+  );
+}
+
+/**
+ * Load DEX historical price candles for the selected token, quote currency, and interval.
+ *
+ * - apxUSD: always priced vs USDC (Curve apxUSD/USDC primary, DefiLlama fallback)
+ * - apyUSD: supports quote "USDC" (Curve apyUSD/apxUSD * Curve apxUSD/USDC, DefiLlama fallback)
+ *           and quote "apxUSD" (Curve apyUSD/apxUSD primary, DefiLlama ratio fallback)
+ * - Custom ERC-20: priced vs USD (DefiLlama primary, GeckoTerminal top pool fallback)
+ */
+export async function loadDexPriceHistory(
+  token,
+  {
+    rangeId = "7d",
+    quote = "USDC",
+    topPoolAddress = null,
+    forceRefresh = false,
+    nowSec = Math.floor(Date.now() / 1000),
+    fetchFn = fetch,
+  } = {}
+) {
+  const interval = PRICE_INTERVALS[rangeId] || PRICE_INTERVALS["7d"];
+  const effectiveQuote =
+    token.id === "apyUSD"
+      ? quote === "apxUSD"
+        ? "apxUSD"
+        : "USDC"
+      : token.id === "apxUSD"
+        ? "USDC"
+        : "USD";
+
+  const cacheKey = `${token.address.toLowerCase()}:${effectiveQuote}:${interval.id}`;
+  const cached = priceHistoryCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return { ...cached.data, fromCache: true };
+  }
+
+  let points = [];
+  let source = "";
+  let poolUrl = null;
+
+  if (token.id === "apxUSD") {
+    try {
+      // Curve Prices API: main_token=USDC, reference_token=apxUSD => price of 1 apxUSD in USDC
+      points = await fetchCurveOhlc(
+        APYX_CONTRACTS.curveApxUsdc,
+        APYX_CONTRACTS.usdc,
+        APYX_CONTRACTS.apxUSD,
+        interval,
+        { nowSec, forceRefresh, fetchFn }
+      );
+      source = "Curve apxUSD/USDC";
+      poolUrl = `https://etherscan.io/address/${APYX_CONTRACTS.curveApxUsdc}`;
+    } catch {
+      points = [];
+    }
+    if (points.length < 2) {
+      const llama = await fetchLlamaSeries([APYX_CONTRACTS.apxUSD], interval, {
+        nowSec,
+        forceRefresh,
+        fetchFn,
+      }).catch(() => ({}));
+      points = llama[APYX_CONTRACTS.apxUSD] || [];
+      source = "DefiLlama (fallback)";
+    }
+  } else if (token.id === "apyUSD" && effectiveQuote === "apxUSD") {
+    try {
+      // Curve Prices API: main_token=apxUSD, reference_token=apyUSD => price of 1 apyUSD in apxUSD
+      points = await fetchCurveOhlc(
+        APYX_CONTRACTS.curveApyApx,
+        APYX_CONTRACTS.apxUSD,
+        APYX_CONTRACTS.apyUSD,
+        interval,
+        { nowSec, forceRefresh, fetchFn }
+      );
+      source = "Curve apyUSD/apxUSD";
+      poolUrl = `https://etherscan.io/address/${APYX_CONTRACTS.curveApyApx}`;
+    } catch {
+      points = [];
+    }
+    if (points.length < 2) {
+      const llama = await fetchLlamaSeries([APYX_CONTRACTS.apyUSD, APYX_CONTRACTS.apxUSD], interval, {
+        nowSec,
+        forceRefresh,
+        fetchFn,
+      }).catch(() => ({}));
+      points = dividePriceSeries(llama[APYX_CONTRACTS.apyUSD], llama[APYX_CONTRACTS.apxUSD]);
+      source = "DefiLlama ratio (fallback)";
+    }
+  } else if (token.id === "apyUSD" && effectiveQuote === "USDC") {
+    try {
+      const [apyApx, apxUsdc] = await Promise.all([
+        fetchCurveOhlc(
+          APYX_CONTRACTS.curveApyApx,
+          APYX_CONTRACTS.apxUSD,
+          APYX_CONTRACTS.apyUSD,
+          interval,
+          { nowSec, forceRefresh, fetchFn }
+        ),
+        fetchCurveOhlc(
+          APYX_CONTRACTS.curveApxUsdc,
+          APYX_CONTRACTS.usdc,
+          APYX_CONTRACTS.apxUSD,
+          interval,
+          { nowSec, forceRefresh, fetchFn }
+        ),
+      ]);
+      points = composePriceSeries(apyApx, apxUsdc);
+      source = "Curve apy/apx × apx/USDC";
+      poolUrl = `https://etherscan.io/address/${APYX_CONTRACTS.curveApyApx}`;
+    } catch {
+      points = [];
+    }
+    if (points.length < 2) {
+      const llama = await fetchLlamaSeries([APYX_CONTRACTS.apyUSD], interval, {
+        nowSec,
+        forceRefresh,
+        fetchFn,
+      }).catch(() => ({}));
+      points = llama[APYX_CONTRACTS.apyUSD] || [];
+      source = "DefiLlama (fallback)";
+    }
+  } else {
+    // Custom ERC-20 token (priced in USD)
+    const addr = token.address.toLowerCase();
+    const llama = await fetchLlamaSeries([addr], interval, { nowSec, forceRefresh, fetchFn }).catch(() => ({}));
+    points = llama[addr] || [];
+    source = "DefiLlama";
+
+    if (points.length < 2 && topPoolAddress) {
+      try {
+        points = await fetchGeckoTerminalPoolOhlc(topPoolAddress, interval, {
+          currency: "usd",
+          forceRefresh,
+          fetchFn,
+        });
+        source = "GeckoTerminal DEX";
+      } catch {
+        points = [];
+      }
+    }
+  }
+
+  const data = {
+    tokenId: token.id,
+    symbol: token.symbol,
+    quote: effectiveQuote,
+    rangeId: interval.id,
+    points,
+    source,
+    poolUrl,
+    fetchedAt: Date.now(),
+    fromCache: false,
+  };
+
+  if (points.length >= 2) {
+    priceHistoryCache.set(cacheKey, { fetchedAt: Date.now(), data });
+  }
+  return data;
 }
 
 

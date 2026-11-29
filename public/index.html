@@ -102,6 +102,71 @@
       </article>
     </section>
 
+    <!-- Row 1.5: Expandable DEX Price Chart -->
+    <section class="panel price-panel" id="priceSection">
+      <div
+        class="price-accordion-head"
+        id="priceToggleBar"
+        role="button"
+        tabindex="0"
+        aria-expanded="false"
+        aria-controls="priceChartBody"
+      >
+        <div class="price-head-left">
+          <span class="price-chevron" id="priceChevron" aria-hidden="true">▸</span>
+          <div class="price-title-block">
+            <div class="price-title-row">
+              <h2>Precio DEX <span class="h2-token" id="pricePairLabel">apyUSD / USDC</span></h2>
+              <span class="price-spot-pill" id="priceSpotBadge">—</span>
+              <span class="price-change-pill" id="priceChangeBadge" hidden>—</span>
+            </div>
+            <p class="panel-sub" id="priceSubtitle">Historial en DEX (intervalo independiente de la ventana superior) · clic para ver gráfico</p>
+          </div>
+        </div>
+        <div class="price-head-right">
+          <span class="price-toggle-hint" id="priceToggleHint">Expandir gráfico</span>
+        </div>
+      </div>
+
+      <div class="price-chart-body" id="priceChartBody" hidden>
+        <div class="price-toolbar">
+          <div class="price-toolbar-left">
+            <div class="control-group" id="priceQuoteWrap" aria-label="Cotización de apyUSD" hidden>
+              <span class="control-label">Cotización</span>
+              <div class="pill-group" id="priceQuoteGroup">
+                <button type="button" class="pill is-active" data-quote="USDC">vs USDC</button>
+                <button type="button" class="pill" data-quote="apxUSD">vs apxUSD</button>
+              </div>
+            </div>
+
+            <div class="control-group" aria-label="Intervalo del gráfico de precio">
+              <span class="control-label">Intervalo</span>
+              <div class="pill-group" id="priceRangeGroup">
+                <button type="button" class="pill" data-range="6h">6h</button>
+                <button type="button" class="pill" data-range="24h">24h</button>
+                <button type="button" class="pill" data-range="3d">3d</button>
+                <button type="button" class="pill is-active" data-range="7d">7d</button>
+                <button type="button" class="pill" data-range="30d">30d</button>
+                <button type="button" class="pill" data-range="90d">90d</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="price-stats-strip" id="priceStatsStrip">
+            <span class="price-stat"><span>Mín</span><strong id="priceStatLow">—</strong></span>
+            <span class="price-stat"><span>Máx</span><strong id="priceStatHigh">—</strong></span>
+            <span class="price-stat" id="priceStatRefWrap" hidden><span id="priceStatRefLabel">Ref</span><strong id="priceStatRefVal">—</strong></span>
+            <a class="mono-chip link-chip" id="priceSourceChip" href="https://etherscan.io" target="_blank" rel="noopener">Curve DEX</a>
+          </div>
+        </div>
+
+        <div class="price-stage" id="priceStage">
+          <div id="priceChartContainer"></div>
+          <div class="floating-tip" id="priceTooltip"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Row 2: Where are the tokens right now? -->
     <section class="panel" id="supplySection">
       <div class="panel-head">
@@ -303,7 +368,7 @@
     </section>
 
     <footer class="site-footer">
-      <span>Datos en vivo desde Ethereum Mainnet (RPC público keyless + Blockscout + DexScreener + Pendle). Solo lectura, sin wallets ni claves.</span>
+      <span>Datos en vivo desde Ethereum Mainnet (RPC público keyless + Blockscout + DexScreener + Curve Prices + Pendle). Solo lectura, sin wallets ni claves.</span>
       <span id="footerStats"></span>
     </footer>
   </div>

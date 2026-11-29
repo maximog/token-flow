@@ -27,6 +27,7 @@ const ASSET_FILES = [
   "flow-engine.js",
   "sankey.js",
   "timeline.js",
+  "price-chart.js",
   "format.js",
 ];
 
