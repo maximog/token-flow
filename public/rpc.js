@@ -6,45 +6,86 @@ import { ZERO_ADDRESS } from "./format.js";
 
 const RPC_ENDPOINTS = [
   "https://ethereum-rpc.publicnode.com",
+  "https://rpc.mevblocker.io",
+  "https://mainnet.gateway.tenderly.co",
   "https://eth.drpc.org",
-  "https://1rpc.io/eth",
+];
+
+// Archive-capable RPCs for historical eth_getTransactionReceipt lookups
+// (publicnode prunes receipts older than ~10k blocks and returns null).
+const ARCHIVE_RECEIPT_ENDPOINTS = [
+  "https://rpc.mevblocker.io",
+  "https://mainnet.gateway.tenderly.co",
+  "https://eth.drpc.org",
+];
+
+// eth_getLogs providers with explicit block-range and archive-depth capabilities.
+// publicnode enforces a ~10,000-block (~33h) non-archive cutoff (403 on older blocks),
+// while drpc (100 blocks) and 1rpc (50 blocks) cannot serve multi-day log scans.
+export const LOGS_RPC_PROVIDERS = [
+  { url: "https://ethereum-rpc.publicnode.com", maxRange: 9500, maxDepthBlocks: 9500 },
+  { url: "https://rpc.mevblocker.io", maxRange: 9500, maxDepthBlocks: Infinity },
+  { url: "https://mainnet.gateway.tenderly.co", maxRange: 10000, maxDepthBlocks: Infinity },
+  { url: "https://rpc.flashbots.net", maxRange: 1900, maxDepthBlocks: Infinity },
 ];
 
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-const CHUNK_BLOCKS = 4800;
-const CHUNK_CONCURRENCY = 4;
+const CHUNK_BLOCKS = 9500;
+const CHUNK_CONCURRENCY = 3;
 const CACHE_TTL_MS = 120_000; // 2 min in-memory cache
 
 let activeRpcIdx = 0;
+let activeLogsRpcUrl = null;
 const memoryCache = new Map();
 const enrichmentCache = new Map(); // Keeps last known Blockscout/DexScreener/Pendle labels & holder addresses per token
 
-async function rpcFetch(payload) {
-  let lastErr;
-  for (let attempt = 0; attempt < RPC_ENDPOINTS.length; attempt++) {
-    const idx = (activeRpcIdx + attempt) % RPC_ENDPOINTS.length;
-    const url = RPC_ENDPOINTS[idx];
+async function postJsonRpc(url, payload, { timeoutMs = 14_000, fetchFn = fetch } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json = null;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14_000);
-      const res = await fetch(url, {
-        method: "POST",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) throw new Error(`HTTP ${res.status} (${url})`);
-      const json = await res.json();
-      if (Array.isArray(payload)) {
-        if (!Array.isArray(json)) throw new Error("Invalid batch RPC response");
-        activeRpcIdx = idx;
-        return json;
+      json = JSON.parse(text);
+    } catch {
+      // non-JSON body
+    }
+    if (!res.ok) {
+      const detail = json?.error?.message || text.slice(0, 140) || `HTTP ${res.status}`;
+      throw new Error(`HTTP ${res.status} (${url}): ${detail}`);
+    }
+    if (Array.isArray(payload)) {
+      if (!Array.isArray(json)) throw new Error(`Invalid batch RPC response (${url})`);
+      if (json.length > 0 && json.every((item) => item?.error)) {
+        throw new Error(json[0].error.message || `Batch RPC error (${url})`);
       }
-      if (json.error) throw new Error(json.error.message || "RPC error");
-      activeRpcIdx = idx;
-      return json.result;
+      return json;
+    }
+    if (!json || typeof json !== "object") throw new Error(`Invalid RPC response (${url})`);
+    if (json.error) throw new Error(json.error.message || `RPC error (${url})`);
+    return json.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function rpcFetch(payload, endpoints = RPC_ENDPOINTS) {
+  let lastErr;
+  const startIdx = endpoints === RPC_ENDPOINTS ? activeRpcIdx : 0;
+  for (let attempt = 0; attempt < endpoints.length; attempt++) {
+    const idx = (startIdx + attempt) % endpoints.length;
+    const url = endpoints[idx];
+    try {
+      const result = await postJsonRpc(url, payload);
+      if (endpoints === RPC_ENDPOINTS) activeRpcIdx = idx;
+      return result;
     } catch (err) {
       lastErr = err;
     }
@@ -56,7 +97,7 @@ export async function rpcCall(method, params = []) {
   return rpcFetch({ jsonrpc: "2.0", id: 1, method, params });
 }
 
-async function rpcBatch(calls) {
+async function rpcBatch(calls, endpoints = RPC_ENDPOINTS) {
   if (!calls.length) return [];
   const payload = calls.map((c, i) => ({
     jsonrpc: "2.0",
@@ -64,7 +105,7 @@ async function rpcBatch(calls) {
     method: c.method,
     params: c.params,
   }));
-  const responses = await rpcFetch(payload);
+  const responses = await rpcFetch(payload, endpoints);
   const byId = new Map(responses.map((r) => [r.id, r]));
   return calls.map((_, i) => byId.get(i + 1)?.result ?? null);
 }
@@ -254,12 +295,114 @@ async function fetchExternalEnrichment(token, { forceRefresh = false } = {}) {
 }
 
 /**
- * Fetch Transfer logs across [fromBlock, toBlock] in parallel chunks.
+ * Return eligible eth_getLogs providers for a range starting at `fromBlock`,
+ * excluding pruned non-archive endpoints whose retention window is too shallow.
  */
-async function fetchTransferLogsChunked(tokenAddress, fromBlock, toBlock, onProgress) {
+export function selectLogProviders(
+  fromBlock,
+  latestBlock,
+  providers = LOGS_RPC_PROVIDERS,
+  preferredUrl = activeLogsRpcUrl
+) {
+  const depth = Math.max(0, latestBlock - fromBlock);
+  const eligible = providers.filter((p) => depth <= p.maxDepthBlocks);
+  const list = eligible.length ? eligible : providers;
+  if (!preferredUrl) return [...list];
+  const idx = list.findIndex((p) => p.url === preferredUrl);
+  if (idx <= 0) return [...list];
+  return [list[idx], ...list.slice(0, idx), ...list.slice(idx + 1)];
+}
+
+/**
+ * Detect RPC errors caused by too many logs or block-range size (where subdividing
+ * helps) vs. auth/archive/rate-limit/network failures (where failing over to another
+ * provider is the right response).
+ */
+export function isLogOverflowError(err) {
+  const msg = String(err?.message || err || "");
+  if (
+    /archive|personal token|unauthorized|api.?key|rate limit|too many requests|\b429\b|\b403\b|timeout|abort|failed to fetch|network/i.test(
+      msg
+    )
+  ) {
+    return false;
+  }
+  return /more than \d+|query returned|response size|too many|exceed|max.*results|log.*limit|block range|range.*limit/i.test(
+    msg
+  );
+}
+
+async function fetchRangeOnProvider(provider, tokenAddress, start, end, { rpcPost, depth = 0 }) {
+  // Respect smaller provider maxRange (e.g. Flashbots 1900 blocks) by slicing sequentially
+  if (end - start + 1 > provider.maxRange) {
+    const combined = [];
+    for (let s = start; s <= end; s += provider.maxRange) {
+      const e = Math.min(end, s + provider.maxRange - 1);
+      const sub = await fetchRangeOnProvider(provider, tokenAddress, s, e, { rpcPost, depth });
+      combined.push(...sub);
+    }
+    return combined;
+  }
+
+  const payload = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_getLogs",
+    params: [
+      {
+        address: tokenAddress,
+        topics: [TRANSFER_TOPIC],
+        fromBlock: "0x" + start.toString(16),
+        toBlock: "0x" + end.toString(16),
+      },
+    ],
+  };
+
+  try {
+    const res = await rpcPost(provider.url, payload);
+    return Array.isArray(res) ? res : [];
+  } catch (err) {
+    // Only subdivide when the RPC reports log/size overflow, never on 403/429/archive errors
+    if (isLogOverflowError(err) && depth < 5 && end - start > 100) {
+      const mid = Math.floor((start + end) / 2);
+      const left = await fetchRangeOnProvider(provider, tokenAddress, start, mid, {
+        rpcPost,
+        depth: depth + 1,
+      });
+      const right = await fetchRangeOnProvider(provider, tokenAddress, mid + 1, end, {
+        rpcPost,
+        depth: depth + 1,
+      });
+      return [...left, ...right];
+    }
+    throw err;
+  }
+}
+
+/**
+ * Fetch Transfer logs across [fromBlock, toBlock] in parallel chunks using
+ * capability-aware provider selection and failover.
+ */
+export async function fetchTransferLogsChunked(
+  tokenAddress,
+  fromBlock,
+  toBlock,
+  {
+    latestBlock = toBlock,
+    onProgress,
+    providers = LOGS_RPC_PROVIDERS,
+    rpcPost = postJsonRpc,
+    chunkBlocks,
+    concurrency = CHUNK_CONCURRENCY,
+  } = {}
+) {
+  let preferredUrl = providers === LOGS_RPC_PROVIDERS ? activeLogsRpcUrl : null;
+  const initialProviders = selectLogProviders(fromBlock, latestBlock, providers, preferredUrl);
+  const step = Math.max(100, chunkBlocks || Math.min(CHUNK_BLOCKS, initialProviders[0]?.maxRange || CHUNK_BLOCKS));
+
   const ranges = [];
-  for (let start = fromBlock; start <= toBlock; start += CHUNK_BLOCKS) {
-    ranges.push([start, Math.min(toBlock, start + CHUNK_BLOCKS - 1)]);
+  for (let start = fromBlock; start <= toBlock; start += step) {
+    ranges.push([start, Math.min(toBlock, start + step - 1)]);
   }
 
   const allLogs = [];
@@ -271,43 +414,38 @@ async function fetchTransferLogsChunked(tokenAddress, fromBlock, toBlock, onProg
     while (cursor < ranges.length) {
       const myIdx = cursor++;
       const [start, end] = ranges[myIdx];
-      const logs = await fetchRangeWithSubdivide(tokenAddress, start, end);
+      const candidates = selectLogProviders(start, latestBlock, providers, preferredUrl);
+      let logs = null;
+      let lastErr;
+      for (const provider of candidates) {
+        try {
+          logs = await fetchRangeOnProvider(provider, tokenAddress, start, end, { rpcPost });
+          preferredUrl = provider.url;
+          if (providers === LOGS_RPC_PROVIDERS) activeLogsRpcUrl = provider.url;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (logs === null) {
+        throw lastErr || new Error("No se pudieron cargar los logs históricos desde los RPC públicos");
+      }
       allLogs.push(...logs);
       completed++;
       onProgress?.({ completed, total: ranges.length });
     }
   }
 
-  const workers = Array.from({ length: Math.min(CHUNK_CONCURRENCY, ranges.length) }, () => worker());
+  const workers = Array.from({ length: Math.min(concurrency, ranges.length) }, () => worker());
   await Promise.all(workers);
-  return allLogs;
-}
 
-async function fetchRangeWithSubdivide(tokenAddress, start, end, depth = 0) {
-  const fromHex = "0x" + start.toString(16);
-  const toHex = "0x" + end.toString(16);
-  try {
-    const res = await rpcCall("eth_getLogs", [
-      {
-        address: tokenAddress,
-        topics: [TRANSFER_TOPIC],
-        fromBlock: fromHex,
-        toBlock: toHex,
-      },
-    ]);
-    return Array.isArray(res) ? res : [];
-  } catch (err) {
-    // If RPC rejected due to too many logs or block range, split in half up to depth 3
-    if (depth < 3 && end - start > 200) {
-      const mid = Math.floor((start + end) / 2);
-      const [left, right] = await Promise.all([
-        fetchRangeWithSubdivide(tokenAddress, start, mid, depth + 1),
-        fetchRangeWithSubdivide(tokenAddress, mid + 1, end, depth + 1),
-      ]);
-      return [...left, ...right];
-    }
-    throw err;
-  }
+  // Keep deterministic block + logIndex ordering regardless of worker completion timing
+  allLogs.sort((a, b) => {
+    const blkDiff = parseInt(a.blockNumber || "0x0", 16) - parseInt(b.blockNumber || "0x0", 16);
+    if (blkDiff !== 0) return blkDiff;
+    return parseInt(a.logIndex || "0x0", 16) - parseInt(b.logIndex || "0x0", 16);
+  });
+  return allLogs;
 }
 
 /**
@@ -395,10 +533,13 @@ export async function loadTokenSnapshot(token, hours = 24, { forceRefresh = fals
   const [startBlockObj, liveBalanceMap, rawLogs] = await Promise.all([
     rpcCall("eth_getBlockByNumber", ["0x" + fromBlock.toString(16), false]).catch(() => null),
     liveHolderList.length ? fetchLiveBalancesChunked(liveHolderList) : Promise.resolve(new Map()),
-    fetchTransferLogsChunked(token.address, fromBlock, latestBlock, ({ completed, total }) => {
-      if (total > 2) {
-        onStatus?.(`Escaneando logs on-chain (${completed}/${total} lotes)…`);
-      }
+    fetchTransferLogsChunked(token.address, fromBlock, latestBlock, {
+      latestBlock,
+      onProgress: ({ completed, total }) => {
+        if (total > 2) {
+          onStatus?.(`Escaneando logs on-chain (${completed}/${total} lotes)…`);
+        }
+      },
     }),
   ]);
 
@@ -567,24 +708,46 @@ const receiptLogsCache = new Map(); // Immutable once mined: txHash -> logs[]
 
 /**
  * Batch-fetch transaction receipt logs for a list of txHashes (cached permanently in memory).
+ * Uses archive-capable RPC endpoints and retries any null receipts on fallback endpoints.
  * Returns a Map<txHash, logs[]>.
  */
-export async function fetchTxReceiptLogsBatch(txHashes) {
+export async function fetchTxReceiptLogsBatch(
+  txHashes,
+  { endpoints = ARCHIVE_RECEIPT_ENDPOINTS, rpcPost = postJsonRpc } = {}
+) {
   const unique = [...new Set((txHashes || []).filter(Boolean))];
-  const missing = unique.filter((h) => !receiptLogsCache.has(h));
+  let missing = unique.filter((h) => !receiptLogsCache.has(h));
 
   const BATCH_SIZE = 20;
-  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-    const slice = missing.slice(i, i + BATCH_SIZE);
-    const receipts = await rpcBatch(
-      slice.map((hash) => ({ method: "eth_getTransactionReceipt", params: [hash] }))
-    ).catch(() => []);
-    slice.forEach((hash, idx) => {
-      const rec = receipts[idx];
-      if (rec && Array.isArray(rec.logs)) {
-        receiptLogsCache.set(hash, rec.logs);
+  for (const url of endpoints) {
+    if (!missing.length) break;
+    const stillMissing = [];
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+      const slice = missing.slice(i, i + BATCH_SIZE);
+      const payload = slice.map((hash, idx) => ({
+        jsonrpc: "2.0",
+        id: idx + 1,
+        method: "eth_getTransactionReceipt",
+        params: [hash],
+      }));
+      let responses = null;
+      try {
+        responses = await rpcPost(url, payload);
+      } catch {
+        stillMissing.push(...slice);
+        continue;
       }
-    });
+      const byId = new Map(responses.map((r) => [r.id, r]));
+      slice.forEach((hash, idx) => {
+        const rec = byId.get(idx + 1)?.result;
+        if (rec && Array.isArray(rec.logs)) {
+          receiptLogsCache.set(hash, rec.logs);
+        } else {
+          stillMissing.push(hash);
+        }
+      });
+    }
+    missing = stillMissing;
   }
 
   const out = new Map();
