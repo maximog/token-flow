@@ -14,6 +14,8 @@ export const APYX_CONTRACTS = {
   apxUSD: "0x98a878b1cd98131b271883b390f68d2c90674665",
   apyUSD: "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a",
   usdc: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+  curveApxUsdc: "0x6f63deedc9870d6c16fc644c6654748352cdc87c", // Curve apxUSD/USDC
+  curveApyApx: "0xe41be7b340f7c2eda4da1e99b42ee1b228b526b7", // Curve apyUSD/apxUSD
   redemptionDesk: "0xe6f8ad24367c1038ad1ce15af72a62408ba33c46", // Safe operativo que recibe apxUSD y paga USDC
   treasuryBurnSafe: "0xf9862efc1704ac05e687f66e5cd8c130e5663ce2", // Safe que ejecuta quemas periódicas de apxUSD
 };

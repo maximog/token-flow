@@ -84,6 +84,23 @@ const fmtDayHour = new Intl.DateTimeFormat("es-AR", {
   hour12: false,
 });
 
+const fmtDayMonth = new Intl.DateTimeFormat("es-AR", {
+  timeZone: "America/Argentina/Buenos_Aires",
+  day: "2-digit",
+  month: "2-digit",
+});
+
+export function formatDexPrice(value, quoteSymbol = "") {
+  if (!Number.isFinite(value) || value <= 0) return "—";
+  const abs = Math.abs(value);
+  const digits = abs >= 100 ? 2 : abs >= 0.01 ? 4 : 6;
+  const numStr = value.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return quoteSymbol ? `${numStr} ${quoteSymbol}` : numStr;
+}
+
 export function formatTimestampArg(unixSec) {
   if (!Number.isFinite(unixSec) || unixSec <= 0) return "—";
   return `${fmtTimeShort.format(new Date(unixSec * 1000))} ART`;
@@ -93,6 +110,14 @@ export function formatBucketLabelArg(unixSec, spanHours) {
   if (!Number.isFinite(unixSec)) return "";
   const d = new Date(unixSec * 1000);
   if (spanHours <= 24) return fmtHourOnly.format(d);
+  return `${fmtDayHour.format(d)}h`;
+}
+
+export function formatPriceAxisLabelArg(unixSec, rangeId) {
+  if (!Number.isFinite(unixSec)) return "";
+  const d = new Date(unixSec * 1000);
+  if (rangeId === "6h" || rangeId === "24h") return fmtHourOnly.format(d);
+  if (rangeId === "30d" || rangeId === "90d") return fmtDayMonth.format(d);
   return `${fmtDayHour.format(d)}h`;
 }
 

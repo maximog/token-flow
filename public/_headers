@@ -3,4 +3,4 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://ethereum-rpc.publicnode.com https://rpc.mevblocker.io https://mainnet.gateway.tenderly.co https://rpc.flashbots.net https://eth.drpc.org https://eth.blockscout.com https://api.dexscreener.com https://api-v2.pendle.finance; frame-ancestors 'none'; base-uri 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://ethereum-rpc.publicnode.com https://rpc.mevblocker.io https://mainnet.gateway.tenderly.co https://rpc.flashbots.net https://eth.drpc.org https://eth.blockscout.com https://api.dexscreener.com https://api-v2.pendle.finance https://prices.curve.finance https://coins.llama.fi https://api.geckoterminal.com; frame-ancestors 'none'; base-uri 'self'
