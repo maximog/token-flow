@@ -231,6 +231,66 @@ html, body {
   to { transform: rotate(360deg); }
 }
 
+.refresh-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-auto-refresh {
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 7px 10px;
+  min-width: 92px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-auto-refresh:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.btn-auto-refresh.is-active {
+  color: var(--text);
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.btn-auto-refresh.is-paused {
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--text-muted);
+}
+
+.auto-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.btn-auto-refresh.is-active .auto-dot {
+  background: var(--bull);
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
+}
+
+.btn-auto-refresh.is-paused .auto-dot {
+  background: #f59e0b;
+  box-shadow: none;
+}
+
 /* Status strip */
 .status-strip {
   display: flex;
