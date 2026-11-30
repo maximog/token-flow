@@ -116,32 +116,33 @@
     </section>
 
     <!-- Row 1.5: Expandable DEX Price Chart -->
-    <section class="panel price-panel" id="priceSection">
+    <section class="panel collapsible-panel price-panel" id="priceSection" data-section="price">
       <div
-        class="price-accordion-head"
+        class="section-accordion-head price-accordion-head"
         id="priceToggleBar"
+        data-section-toggle="price"
         role="button"
         tabindex="0"
         aria-expanded="false"
         aria-controls="priceChartBody"
       >
-        <div class="price-head-left">
-          <span class="price-chevron" id="priceChevron" aria-hidden="true">▸</span>
-          <div class="price-title-block">
-            <div class="price-title-row">
+        <div class="section-head-left price-head-left">
+          <span class="section-chevron price-chevron" id="priceChevron" aria-hidden="true">▸</span>
+          <div class="section-title-block price-title-block">
+            <div class="section-title-row price-title-row">
               <h2>Precio DEX <span class="h2-token" id="pricePairLabel">apyUSD / USDC</span></h2>
               <span class="price-spot-pill" id="priceSpotBadge">—</span>
               <span class="price-change-pill" id="priceChangeBadge" hidden>—</span>
             </div>
-            <p class="panel-sub" id="priceSubtitle">Historial en DEX (intervalo independiente de la ventana superior) · clic para ver gráfico</p>
+            <p class="panel-sub" id="priceSubtitle">Historial en DEX (intervalo independiente de la ventana superior)</p>
           </div>
         </div>
-        <div class="price-head-right">
-          <span class="price-toggle-hint" id="priceToggleHint">Expandir gráfico</span>
+        <div class="section-head-right price-head-right">
+          <span class="section-toggle-hint price-toggle-hint" id="priceToggleHint">Expandir</span>
         </div>
       </div>
 
-      <div class="price-chart-body" id="priceChartBody" hidden>
+      <div class="section-body price-chart-body" id="priceChartBody" hidden>
         <div class="price-toolbar">
           <div class="price-toolbar-left">
             <div class="control-group" id="priceQuoteWrap" aria-label="Cotización de apyUSD" hidden>
@@ -181,202 +182,297 @@
     </section>
 
     <!-- Row 2: Where are the tokens right now? -->
-    <section class="panel" id="supplySection">
-      <div class="panel-head">
-        <div>
-          <h2>¿Dónde están los tokens hoy?</h2>
-          <p class="panel-sub">Distribución en vivo del supply total + cambio neto en la ventana seleccionada. Clic en un protocolo para filtrar.</p>
+    <section class="panel collapsible-panel is-expanded" id="supplySection" data-section="supply">
+      <div
+        class="section-accordion-head"
+        id="supplyToggleBar"
+        data-section-toggle="supply"
+        role="button"
+        tabindex="0"
+        aria-expanded="true"
+        aria-controls="supplySectionBody"
+      >
+        <div class="section-head-left">
+          <span class="section-chevron" aria-hidden="true">▸</span>
+          <div class="section-title-block">
+            <div class="section-title-row">
+              <h2>¿Dónde están los tokens hoy?</h2>
+              <span class="section-pill" id="supplySummaryBadge" hidden>—</span>
+              <span class="section-pill is-subtle" id="supplyTopBadge" hidden>—</span>
+            </div>
+            <p class="panel-sub">Distribución en vivo del supply total + cambio neto en la ventana seleccionada.</p>
+          </div>
         </div>
-        <button type="button" class="btn-ghost" id="jumpHoldersBtn">Ver Top Posiciones ↓</button>
+        <div class="section-head-right">
+          <span class="section-toggle-hint" id="supplyToggleHint">Minimizar</span>
+        </div>
       </div>
 
-      <div class="supply-bar-wrap">
-        <div class="supply-bar" id="supplyBar" role="img" aria-label="Distribución proporcional del supply"></div>
-        <div class="floating-tip" id="supplyTooltip"></div>
-      </div>
+      <div class="section-body" id="supplySectionBody">
+        <div class="section-toolbar">
+          <span class="toolbar-hint">Clic en un protocolo para filtrar flujos y tabla</span>
+          <button type="button" class="btn-ghost" id="jumpHoldersBtn">Ver Top Posiciones ↓</button>
+        </div>
 
-      <div class="supply-cards" id="supplyCards"></div>
+        <div class="supply-bar-wrap">
+          <div class="supply-bar" id="supplyBar" role="img" aria-label="Distribución proporcional del supply"></div>
+          <div class="floating-tip" id="supplyTooltip"></div>
+        </div>
+
+        <div class="supply-cards" id="supplyCards"></div>
+      </div>
     </section>
 
     <!-- Row 3: Hero Sankey Flow Diagram + Timeline -->
-    <section class="panel" id="flowSection">
-      <div class="panel-head panel-head-wrap">
-        <div>
-          <h2>Flujo DeFi <span class="h2-token" id="flowTokenLabel">apyUSD</span></h2>
-          <p class="panel-sub">Routers y flash loans colapsados automáticamente en acciones limpias (Compras/Ventas DEX, Morpho, Pendle, Stake/Unlock, Bridge).</p>
-        </div>
-
-        <div class="flow-controls">
-          <div class="pill-group" id="flowModeGroup">
-            <button type="button" class="pill is-active" data-mode="net" title="Cancela flujos opuestos para ver la dirección neta">Flujo Neto</button>
-            <button type="button" class="pill" data-mode="gross" title="Muestra volumen bruto de entradas y salidas">Flujo Bruto</button>
+    <section class="panel collapsible-panel is-expanded" id="flowSection" data-section="flow">
+      <div
+        class="section-accordion-head"
+        id="flowToggleBar"
+        data-section-toggle="flow"
+        role="button"
+        tabindex="0"
+        aria-expanded="true"
+        aria-controls="flowSectionBody"
+      >
+        <div class="section-head-left">
+          <span class="section-chevron" aria-hidden="true">▸</span>
+          <div class="section-title-block">
+            <div class="section-title-row">
+              <h2>Flujo DeFi <span class="h2-token" id="flowTokenLabel">apyUSD</span></h2>
+              <span class="section-pill" id="flowSummaryBadge" hidden>—</span>
+              <span class="section-pill is-accent" id="flowFilterBadge" hidden>Filtro activo</span>
+            </div>
+            <p class="panel-sub">Routers y flash loans colapsados automáticamente en acciones limpias (Compras/Ventas DEX, Morpho, Pendle, Stake/Unlock, Bridge).</p>
           </div>
-
-          <label class="toggle-chip" title="Ocultar transferencias simples entre wallets para enfocarse solo en protocolos DeFi">
-            <input type="checkbox" id="defiOnlyToggle" checked />
-            <span>Solo DeFi</span>
-          </label>
+        </div>
+        <div class="section-head-right">
+          <span class="section-toggle-hint" id="flowToggleHint">Minimizar</span>
         </div>
       </div>
 
-      <div class="active-filter-bar" id="activeFilterBar" hidden>
-        <span id="activeFilterText">Filtro activo</span>
-        <button type="button" class="btn-clear" id="clearFilterBtn">Limpiar filtro (Esc)</button>
-      </div>
+      <div class="section-body" id="flowSectionBody">
+        <div class="section-toolbar">
+          <div class="flow-controls">
+            <div class="pill-group" id="flowModeGroup">
+              <button type="button" class="pill is-active" data-mode="net" title="Cancela flujos opuestos para ver la dirección neta">Flujo Neto</button>
+              <button type="button" class="pill" data-mode="gross" title="Muestra volumen bruto de entradas y salidas">Flujo Bruto</button>
+            </div>
 
-      <div class="sankey-stage" id="sankeyStage">
-        <div id="sankeyContainer"></div>
-        <div class="floating-tip" id="sankeyTooltip"></div>
-      </div>
-
-      <div class="timeline-block">
-        <div class="timeline-head">
-          <span class="timeline-title">Actividad por hora (ART · UTC-3)</span>
-          <span class="timeline-legend">
-            <i class="dot dot-bull"></i> Compras / Depósitos / Stake
-            <i class="dot dot-bear"></i> Ventas / Retiros / Unlock
-          </span>
+            <label class="toggle-chip" title="Ocultar transferencias simples entre wallets para enfocarse solo en protocolos DeFi">
+              <input type="checkbox" id="defiOnlyToggle" checked />
+              <span>Solo DeFi</span>
+            </label>
+          </div>
         </div>
-        <div class="timeline-stage">
-          <div id="timelineContainer"></div>
-          <div class="floating-tip" id="timelineTooltip"></div>
+
+        <div class="active-filter-bar" id="activeFilterBar" hidden>
+          <span id="activeFilterText">Filtro activo</span>
+          <button type="button" class="btn-clear" id="clearFilterBtn">Limpiar filtro (Esc)</button>
+        </div>
+
+        <div class="sankey-stage" id="sankeyStage">
+          <div id="sankeyContainer"></div>
+          <div class="floating-tip" id="sankeyTooltip"></div>
+        </div>
+
+        <div class="timeline-block">
+          <div class="timeline-head">
+            <span class="timeline-title">Actividad por hora (ART · UTC-3)</span>
+            <span class="timeline-legend">
+              <i class="dot dot-bull"></i> Compras / Depósitos / Stake
+              <i class="dot dot-bear"></i> Ventas / Retiros / Unlock
+            </span>
+          </div>
+          <div class="timeline-stage">
+            <div id="timelineContainer"></div>
+            <div class="floating-tip" id="timelineTooltip"></div>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- Row 3.5: Primary apxUSD -> USDC Redemptions (Apyx Redemption Desk) -->
-    <section class="panel" id="redemptionsSection" hidden>
-      <div class="panel-head panel-head-wrap">
-        <div>
-          <h2>Redenciones Primarias <span class="h2-token">apxUSD → USDC</span></h2>
-          <p class="panel-sub">
-            Emparejamiento on-chain de envíos de <code>apxUSD</code> al Safe operativo
-            <a id="deskExplorerLink" class="inline-link" href="https://etherscan.io/address/0xe6f8ad24367c1038ad1ce15af72a62408ba33c46" target="_blank" rel="noopener">Apyx Redemption Desk (0xe6f8…3c46) ↗</a>
-            con los pagos de <code>USDC</code> devueltos al mismo redentor.
-          </p>
-        </div>
-
-        <div class="flow-controls">
-          <div class="pill-group" id="redemptionMinGroup">
-            <button type="button" class="pill is-active" data-min-apx="250000" title="Mínimo oficial de redención primaria">≥ 250k apxUSD</button>
-            <button type="button" class="pill" data-min-apx="50000" title="Incluir tramos menores operados por el desk">Todas (≥ 50k)</button>
+    <section class="panel collapsible-panel is-expanded" id="redemptionsSection" data-section="redemptions" hidden>
+      <div
+        class="section-accordion-head"
+        id="redemptionsToggleBar"
+        data-section-toggle="redemptions"
+        role="button"
+        tabindex="0"
+        aria-expanded="true"
+        aria-controls="redemptionsSectionBody"
+      >
+        <div class="section-head-left">
+          <span class="section-chevron" aria-hidden="true">▸</span>
+          <div class="section-title-block">
+            <div class="section-title-row">
+              <h2>Redenciones Primarias <span class="h2-token">apxUSD → USDC</span></h2>
+              <span class="section-pill" id="redSummaryBadge" hidden>—</span>
+              <span class="section-pill is-subtle" id="redRateBadge" hidden>—</span>
+            </div>
+            <p class="panel-sub">
+              Emparejamiento on-chain de envíos de <code>apxUSD</code> al Safe operativo
+              <a id="deskExplorerLink" class="inline-link" href="https://etherscan.io/address/0xe6f8ad24367c1038ad1ce15af72a62408ba33c46" target="_blank" rel="noopener">Apyx Redemption Desk (0xe6f8…3c46) ↗</a>
+              con los pagos de <code>USDC</code> devueltos al mismo redentor.
+            </p>
           </div>
         </div>
-      </div>
-
-      <div class="redemption-kpis">
-        <div class="mini-kpi">
-          <span class="mini-kpi-label">Redimido (7d)</span>
-          <strong class="mini-kpi-val" id="redKpi7d">—</strong>
-          <span class="mini-kpi-sub" id="redKpi30d">30d: —</span>
-        </div>
-        <div class="mini-kpi">
-          <span class="mini-kpi-label">Última tasa efectiva</span>
-          <strong class="mini-kpi-val" id="redKpiRate">—</strong>
-          <span class="mini-kpi-sub" id="redKpiDiscount">—</span>
-        </div>
-        <div class="mini-kpi">
-          <span class="mini-kpi-label">En Redemption Desk hoy</span>
-          <strong class="mini-kpi-val" id="redKpiDeskApx">—</strong>
-          <span class="mini-kpi-sub" id="redKpiDeskUsdc">USDC disponible: —</span>
-        </div>
-        <div class="mini-kpi">
-          <span class="mini-kpi-label">Última quema (Burn)</span>
-          <strong class="mini-kpi-val" id="redKpiBurn">—</strong>
-          <span class="mini-kpi-sub" id="redKpiBurnSub">—</span>
+        <div class="section-head-right">
+          <span class="section-toggle-hint" id="redemptionsToggleHint">Minimizar</span>
         </div>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Hora (ART)</th>
-              <th>Redentor</th>
-              <th class="num">apxUSD enviados</th>
-              <th class="num">USDC recibidos</th>
-              <th class="num">Tasa efectiva</th>
-              <th class="num">Descuento</th>
-              <th class="num">Demora</th>
-            </tr>
-          </thead>
-          <tbody id="redemptionsBody"></tbody>
-        </table>
-      </div>
+      <div class="section-body" id="redemptionsSectionBody">
+        <div class="section-toolbar">
+          <div class="flow-controls">
+            <div class="pill-group" id="redemptionMinGroup">
+              <button type="button" class="pill is-active" data-min-apx="250000" title="Mínimo oficial de redención primaria">≥ 250k apxUSD</button>
+              <button type="button" class="pill" data-min-apx="50000" title="Incluir tramos menores operados por el desk">Todas (≥ 50k)</button>
+            </div>
+          </div>
+        </div>
 
-      <div class="burns-strip" id="burnsStrip" hidden></div>
+        <div class="redemption-kpis">
+          <div class="mini-kpi">
+            <span class="mini-kpi-label">Redimido (7d)</span>
+            <strong class="mini-kpi-val" id="redKpi7d">—</strong>
+            <span class="mini-kpi-sub" id="redKpi30d">30d: —</span>
+          </div>
+          <div class="mini-kpi">
+            <span class="mini-kpi-label">Última tasa efectiva</span>
+            <strong class="mini-kpi-val" id="redKpiRate">—</strong>
+            <span class="mini-kpi-sub" id="redKpiDiscount">—</span>
+          </div>
+          <div class="mini-kpi">
+            <span class="mini-kpi-label">En Redemption Desk hoy</span>
+            <strong class="mini-kpi-val" id="redKpiDeskApx">—</strong>
+            <span class="mini-kpi-sub" id="redKpiDeskUsdc">USDC disponible: —</span>
+          </div>
+          <div class="mini-kpi">
+            <span class="mini-kpi-label">Última quema (Burn)</span>
+            <strong class="mini-kpi-val" id="redKpiBurn">—</strong>
+            <span class="mini-kpi-sub" id="redKpiBurnSub">—</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Hora (ART)</th>
+                <th>Redentor</th>
+                <th class="num">apxUSD enviados</th>
+                <th class="num">USDC recibidos</th>
+                <th class="num">Tasa efectiva</th>
+                <th class="num">Descuento</th>
+                <th class="num">Demora</th>
+              </tr>
+            </thead>
+            <tbody id="redemptionsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="burns-strip" id="burnsStrip" hidden></div>
+      </div>
     </section>
 
     <!-- Row 4: Whale Movements Tape & Top Positions -->
-    <section class="panel" id="detailSection">
-      <div class="detail-tabs">
-        <div class="tab-bar" role="tablist">
-          <button type="button" class="tab-btn is-active" data-tab="moves" role="tab" aria-selected="true">
-            Movimientos Grandes <span class="tab-count" id="movesCount">0</span>
-          </button>
-          <button type="button" class="tab-btn" data-tab="holders" role="tab" aria-selected="false">
-            Grandes Posiciones (Top Holders) <span class="tab-count" id="holdersCount">0</span>
-          </button>
+    <section class="panel collapsible-panel is-expanded" id="detailSection" data-section="detail">
+      <div
+        class="section-accordion-head"
+        id="detailToggleBar"
+        data-section-toggle="detail"
+        role="button"
+        tabindex="0"
+        aria-expanded="true"
+        aria-controls="detailSectionBody"
+      >
+        <div class="section-head-left">
+          <span class="section-chevron" aria-hidden="true">▸</span>
+          <div class="section-title-block">
+            <div class="section-title-row">
+              <h2>Movimientos y Posiciones</h2>
+              <span class="section-pill" id="detailMovesBadge">—</span>
+              <span class="section-pill is-subtle" id="detailHoldersBadge">—</span>
+            </div>
+            <p class="panel-sub">Movimientos grandes filtrables y ranking de grandes posiciones (top holders).</p>
+          </div>
         </div>
-
-        <div class="detail-tools" id="movesTools">
-          <div class="chip-row" id="actionFilterRow">
-            <button type="button" class="chip is-active" data-action="all">Todos</button>
-            <button type="button" class="chip" data-action="dex">DEX</button>
-            <button type="button" class="chip" data-action="morpho">Morpho</button>
-            <button type="button" class="chip" data-action="pendle">Pendle</button>
-            <button type="button" class="chip" data-action="protocol">Mint / Unlock</button>
-            <button type="button" class="chip" data-action="bridge">Bridge</button>
-            <button type="button" class="chip" data-action="transfer">Transfers</button>
-          </div>
-
-          <div class="search-sort">
-            <input type="search" id="searchInput" class="search-input" placeholder="Filtrar dirección, protocolo o tx…" />
-            <select id="sortSelect" class="sort-select" aria-label="Ordenar movimientos">
-              <option value="time">Más recientes</option>
-              <option value="amount">Mayor monto</option>
-            </select>
-          </div>
+        <div class="section-head-right">
+          <span class="section-toggle-hint" id="detailToggleHint">Minimizar</span>
         </div>
       </div>
 
-      <!-- Pane 1: Large Movements -->
-      <div id="paneMoves" class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Hora (ART)</th>
-              <th>Acción</th>
-              <th>Origen</th>
-              <th aria-hidden="true"></th>
-              <th>Destino</th>
-              <th class="num">Monto</th>
-              <th class="num" title="Precio efectivo ejecutado en el DEX (leído del receipt on-chain)">Precio efectivo</th>
-              <th class="num">USD</th>
-              <th class="num">Tx</th>
-            </tr>
-          </thead>
-          <tbody id="movesBody"></tbody>
-        </table>
-        <div class="table-footer" id="movesFooter"></div>
-      </div>
+      <div class="section-body" id="detailSectionBody">
+        <div class="detail-tabs">
+          <div class="tab-bar" role="tablist">
+            <button type="button" class="tab-btn is-active" data-tab="moves" role="tab" aria-selected="true">
+              Movimientos Grandes <span class="tab-count" id="movesCount">0</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="holders" role="tab" aria-selected="false">
+              Grandes Posiciones (Top Holders) <span class="tab-count" id="holdersCount">0</span>
+            </button>
+          </div>
 
-      <!-- Pane 2: Top Holders & Positions -->
-      <div id="paneHolders" class="table-wrap" hidden>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Entidad / Dirección</th>
-              <th>Tipo</th>
-              <th class="num">Balance actual</th>
-              <th class="num">Valor USD</th>
-              <th>% Supply</th>
-              <th class="num" id="holderDeltaCol">Cambio (24h)</th>
-            </tr>
-          </thead>
-          <tbody id="holdersBody"></tbody>
-        </table>
+          <div class="detail-tools" id="movesTools">
+            <div class="chip-row" id="actionFilterRow">
+              <button type="button" class="chip is-active" data-action="all">Todos</button>
+              <button type="button" class="chip" data-action="dex">DEX</button>
+              <button type="button" class="chip" data-action="morpho">Morpho</button>
+              <button type="button" class="chip" data-action="pendle">Pendle</button>
+              <button type="button" class="chip" data-action="protocol">Mint / Unlock</button>
+              <button type="button" class="chip" data-action="bridge">Bridge</button>
+              <button type="button" class="chip" data-action="transfer">Transfers</button>
+            </div>
+
+            <div class="search-sort">
+              <input type="search" id="searchInput" class="search-input" placeholder="Filtrar dirección, protocolo o tx…" />
+              <select id="sortSelect" class="sort-select" aria-label="Ordenar movimientos">
+                <option value="time">Más recientes</option>
+                <option value="amount">Mayor monto</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 1: Large Movements -->
+        <div id="paneMoves" class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Hora (ART)</th>
+                <th>Acción</th>
+                <th>Origen</th>
+                <th aria-hidden="true"></th>
+                <th>Destino</th>
+                <th class="num">Monto</th>
+                <th class="num" title="Precio efectivo ejecutado en el DEX (leído del receipt on-chain)">Precio efectivo</th>
+                <th class="num">USD</th>
+                <th class="num">Tx</th>
+              </tr>
+            </thead>
+            <tbody id="movesBody"></tbody>
+          </table>
+          <div class="table-footer" id="movesFooter"></div>
+        </div>
+
+        <!-- Pane 2: Top Holders & Positions -->
+        <div id="paneHolders" class="table-wrap" hidden>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Entidad / Dirección</th>
+                <th>Tipo</th>
+                <th class="num">Balance actual</th>
+                <th class="num">Valor USD</th>
+                <th>% Supply</th>
+                <th class="num" id="holderDeltaCol">Cambio (24h)</th>
+              </tr>
+            </thead>
+            <tbody id="holdersBody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 

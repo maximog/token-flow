@@ -27,6 +27,12 @@ import {
   createAutoRefreshController,
 } from "./auto-refresh.js";
 import {
+  loadSectionStates,
+  saveSectionStates,
+  setSectionState,
+  toggleSectionState,
+} from "./sections.js";
+import {
   shortAddr,
   formatCompactUsd,
   formatExactUsd,
@@ -40,16 +46,7 @@ import {
 } from "./format.js";
 
 const CUSTOM_TOKENS_KEY = "tokenflow.customTokens.v1";
-const PRICE_EXPANDED_KEY = "tokenflow.priceExpanded.v1";
 const AUTO_REFRESH_KEY = "tokenflow.autoRefresh.v1";
-
-function loadSavedPriceExpanded() {
-  try {
-    return localStorage.getItem(PRICE_EXPANDED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 function loadSavedAutoRefresh() {
   try {
@@ -75,8 +72,9 @@ const state = {
   showLimit: 100,
   redemptionMinApx: 250_000,
   redemptionsData: null,
+  // Collapsible section states (persisted in localStorage)
+  sections: loadSectionStates(),
   // Independent DEX Price Chart state
-  priceExpanded: loadSavedPriceExpanded(),
   priceRange: "7d",
   apyQuote: "USDC", // "USDC" | "apxUSD"
   priceSeries: null,
@@ -176,26 +174,74 @@ const autoRefresh = createAutoRefreshController({
   isBusyFn: () => state.loading || state.priceLoading,
   onRefresh: () => {
     loadAndRender({ forceRefresh: true });
-    if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
+    if (isSectionExpanded("price")) loadAndRenderPriceChart({ forceRefresh: true });
   },
   onTick: updateAutoRefreshUi,
 });
 
-function effectivePriceQuote(token) {
-  if (token.id === "apyUSD") return state.apyQuote === "apxUSD" ? "apxUSD" : "USDC";
-  if (token.id === "apxUSD") return "USDC";
-  return "USD";
+const SECTION_DOM = {
+  price: {
+    panel: "priceSection",
+    toggle: "priceToggleBar",
+    body: "priceChartBody",
+    hint: "priceToggleHint",
+  },
+  supply: {
+    panel: "supplySection",
+    toggle: "supplyToggleBar",
+    body: "supplySectionBody",
+    hint: "supplyToggleHint",
+  },
+  flow: {
+    panel: "flowSection",
+    toggle: "flowToggleBar",
+    body: "flowSectionBody",
+    hint: "flowToggleHint",
+  },
+  redemptions: {
+    panel: "redemptionsSection",
+    toggle: "redemptionsToggleBar",
+    body: "redemptionsSectionBody",
+    hint: "redemptionsToggleHint",
+  },
+  detail: {
+    panel: "detailSection",
+    toggle: "detailToggleBar",
+    body: "detailSectionBody",
+    hint: "detailToggleHint",
+  },
+};
+
+function isSectionExpanded(id) {
+  return Boolean(state.sections[id]);
 }
 
-function setPriceExpanded(expanded) {
-  state.priceExpanded = Boolean(expanded);
-  try {
-    localStorage.setItem(PRICE_EXPANDED_KEY, state.priceExpanded ? "1" : "0");
-  } catch {
-    // ignore storage errors
+function syncSectionChrome(id) {
+  const dom = SECTION_DOM[id];
+  if (!dom) return;
+  const expanded = isSectionExpanded(id);
+  const panel = $(dom.panel);
+  const toggleBar = $(dom.toggle);
+  const body = $(dom.body);
+  const hint = $(dom.hint);
+  if (panel) panel.classList.toggle("is-expanded", expanded);
+  if (toggleBar) toggleBar.setAttribute("aria-expanded", String(expanded));
+  if (body) body.hidden = !expanded;
+  if (hint) hint.textContent = expanded ? "Minimizar" : "Expandir";
+}
+
+function syncAllSectionsChrome() {
+  for (const id of Object.keys(SECTION_DOM)) {
+    syncSectionChrome(id);
   }
-  syncPricePanelChrome();
-  if (state.priceExpanded) {
+}
+
+function setSectionExpanded(id, expanded) {
+  state.sections = setSectionState(state.sections, id, expanded);
+  saveSectionStates(state.sections);
+  syncSectionChrome(id);
+
+  if (id === "price" && isSectionExpanded("price")) {
     const token = currentToken();
     const quote = effectivePriceQuote(token);
     const s = state.priceSeries;
@@ -207,19 +253,23 @@ function setPriceExpanded(expanded) {
   }
 }
 
+function toggleSection(id) {
+  const next = toggleSectionState(state.sections, id);
+  setSectionExpanded(id, next[id]);
+}
+
+function effectivePriceQuote(token) {
+  if (token.id === "apyUSD") return state.apyQuote === "apxUSD" ? "apxUSD" : "USDC";
+  if (token.id === "apxUSD") return "USDC";
+  return "USD";
+}
+
 function syncPricePanelChrome() {
   const token = currentToken();
   const quote = effectivePriceQuote(token);
-  const panel = $("priceSection");
-  const toggleBar = $("priceToggleBar");
-  const body = $("priceChartBody");
-  const hint = $("priceToggleHint");
   const quoteWrap = $("priceQuoteWrap");
 
-  panel.classList.toggle("is-expanded", state.priceExpanded);
-  toggleBar.setAttribute("aria-expanded", String(state.priceExpanded));
-  body.hidden = !state.priceExpanded;
-  hint.textContent = state.priceExpanded ? "Ocultar gráfico" : "Expandir gráfico";
+  syncSectionChrome("price");
 
   $("pricePairLabel").textContent = `${token.symbol} / ${quote}`;
   quoteWrap.hidden = token.id !== "apyUSD";
@@ -287,7 +337,7 @@ function renderPricePanel() {
   const token = currentToken();
   const quote = effectivePriceQuote(token);
   syncPricePanelChrome();
-  if (!state.priceExpanded) return;
+  if (!isSectionExpanded("price")) return;
 
   const container = $("priceChartContainer");
   const lowEl = $("priceStatLow");
@@ -435,7 +485,7 @@ function renderTokenSwitcher() {
       renderTokenSwitcher();
       syncPricePanelChrome();
       loadAndRender();
-      if (state.priceExpanded) loadAndRenderPriceChart();
+      if (isSectionExpanded("price")) loadAndRenderPriceChart();
     });
     wrap.appendChild(btn);
   }
@@ -603,6 +653,14 @@ function renderAll() {
 
   $("movesCount").textContent = String(tableFlows.length);
   $("holdersCount").textContent = String(supply.topHolders.length);
+  $("detailMovesBadge").textContent = `${tableFlows.length} mov${tableFlows.length === 1 ? "" : "s"}`;
+  $("detailHoldersBadge").textContent = `${supply.topHolders.length} holder${supply.topHolders.length === 1 ? "" : "s"}`;
+
+  const flowSummaryEl = $("flowSummaryBadge");
+  flowSummaryEl.textContent = `${state.flowMode === "net" ? "Neto" : "Bruto"} · ${formatCompactUsd(sankeyData.totalDisplayedUsd)}`;
+  flowSummaryEl.hidden = false;
+  $("flowFilterBadge").hidden = !(state.activeBucket || state.activeLinkKey);
+
   $("footerStats").textContent = `${token.symbol} · ${formatCompactTokens(snap.totalSupply)} supply · precio ref. ${formatExactUsd(snap.priceUsd)}`;
 }
 
@@ -636,6 +694,18 @@ function renderKpis(kpis, supply, snap) {
 }
 
 function renderSupplySection(supply, token) {
+  const summaryEl = $("supplySummaryBadge");
+  const topEl = $("supplyTopBadge");
+  summaryEl.textContent = `${formatPct(supply.defiLockedShare)} en DeFi`;
+  summaryEl.hidden = false;
+  if (supply.segments.length) {
+    const top = supply.segments[0];
+    topEl.textContent = `${top.shortLabel} ${formatPct(top.share)}`;
+    topEl.hidden = false;
+  } else {
+    topEl.hidden = true;
+  }
+
   const bar = $("supplyBar");
   const cards = $("supplyCards");
   const tip = $("supplyTooltip");
@@ -908,10 +978,14 @@ function renderRedemptionsPanel(token) {
   const data = state.redemptionsData;
   const tbody = $("redemptionsBody");
   const burnsStrip = $("burnsStrip");
+  const summaryBadge = $("redSummaryBadge");
+  const rateBadge = $("redRateBadge");
 
   if (!data) {
     tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No se pudieron cargar las redenciones primarias. Probá actualizar.</td></tr>`;
     burnsStrip.hidden = true;
+    summaryBadge.hidden = true;
+    rateBadge.hidden = true;
     return;
   }
 
@@ -921,6 +995,15 @@ function renderRedemptionsPanel(token) {
     minApx: state.redemptionMinApx,
   });
   const s = paired.summary;
+
+  summaryBadge.textContent = `7d: ${formatCompactTokens(s.totalApx7d, "apxUSD")}`;
+  summaryBadge.hidden = false;
+  if (Number.isFinite(s.latestRate)) {
+    rateBadge.textContent = `${s.latestRate.toFixed(4)} USDC`;
+    rateBadge.hidden = false;
+  } else {
+    rateBadge.hidden = true;
+  }
 
   $("redKpi7d").textContent = formatCompactTokens(s.totalApx7d, "apxUSD");
   $("redKpi30d").textContent = `30d: ${formatCompactTokens(s.totalApx30d, "apxUSD")} (${s.count} ops)`;
@@ -1078,17 +1161,25 @@ function bindEvents() {
 
   $("refreshBtn").addEventListener("click", () => {
     loadAndRender({ forceRefresh: true });
-    if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
+    if (isSectionExpanded("price")) loadAndRenderPriceChart({ forceRefresh: true });
   });
 
-  // Expandable DEX Price Chart events (independent of top Ventana selector)
-  $("priceToggleBar").addEventListener("click", () => setPriceExpanded(!state.priceExpanded));
-  $("priceToggleBar").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setPriceExpanded(!state.priceExpanded);
-    }
-  });
+  // Collapsible accordion sections (Precio DEX, Supply, Flujo DeFi, Redenciones, Movimientos)
+  for (const [id, dom] of Object.entries(SECTION_DOM)) {
+    const toggleBar = $(dom.toggle);
+    if (!toggleBar) continue;
+    toggleBar.addEventListener("click", (e) => {
+      const interactive = e.target.closest("a, button, input, select, label");
+      if (interactive && interactive !== toggleBar) return;
+      toggleSection(id);
+    });
+    toggleBar.addEventListener("keydown", (e) => {
+      if (e.target === toggleBar && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        toggleSection(id);
+      }
+    });
+  }
 
   $("priceRangeGroup").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-range]");
@@ -1111,6 +1202,7 @@ function bindEvents() {
   });
 
   $("jumpHoldersBtn").addEventListener("click", () => {
+    setSectionExpanded("detail", true);
     switchTab("holders");
     $("detailSection").scrollIntoView({ behavior: "smooth", block: "start" });
   });
@@ -1176,7 +1268,7 @@ function bindEvents() {
       renderTokenSwitcher();
       syncPricePanelChrome();
       loadAndRender({ forceRefresh: true });
-      if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
+      if (isSectionExpanded("price")) loadAndRenderPriceChart({ forceRefresh: true });
     } catch (err) {
       errEl.textContent = err?.message || "No se pudo leer el token ERC-20";
       errEl.hidden = false;
@@ -1203,8 +1295,9 @@ function switchTab(tab) {
 parseInitialHash();
 $("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.hours) === state.hours));
 renderTokenSwitcher();
+syncAllSectionsChrome();
 syncPricePanelChrome();
 bindEvents();
 autoRefresh.start();
 loadAndRender();
-if (state.priceExpanded) loadAndRenderPriceChart();
+if (isSectionExpanded("price")) loadAndRenderPriceChart();
