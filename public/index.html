@@ -68,6 +68,7 @@
         <span id="statusText">Cargando datos on-chain…</span>
       </div>
       <div class="status-right">
+        <button type="button" class="mono-chip link-chip btn-reset-order" id="resetOrderBtn" hidden title="Volver al orden predeterminado de secciones">↺ Restablecer orden</button>
         <span id="blockBadge" class="mono-chip">Bloque —</span>
         <span id="updatedBadge" class="mono-chip">—</span>
         <a id="tokenExplorerLink" class="mono-chip link-chip" href="https://etherscan.io" target="_blank" rel="noopener">Etherscan ↗</a>
@@ -115,18 +116,37 @@
       </article>
     </section>
 
+    <!-- Reorderable Dashboard Sections -->
+    <div class="sections-stack" id="sectionsStack">
     <!-- Row 1.5: Expandable DEX Price Chart -->
     <section class="panel collapsible-panel price-panel" id="priceSection" data-section="price">
       <div
         class="section-accordion-head price-accordion-head"
         id="priceToggleBar"
         data-section-toggle="price"
+        draggable="true"
         role="button"
         tabindex="0"
         aria-expanded="false"
         aria-controls="priceChartBody"
       >
         <div class="section-head-left price-head-left">
+          <button
+            type="button"
+            class="section-drag-handle"
+            data-section-drag="price"
+            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
+            aria-label="Reordenar sección Precio DEX"
+          >
+            <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+              <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="11.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
           <span class="section-chevron price-chevron" id="priceChevron" aria-hidden="true">▸</span>
           <div class="section-title-block price-title-block">
             <div class="section-title-row price-title-row">
@@ -187,12 +207,29 @@
         class="section-accordion-head"
         id="supplyToggleBar"
         data-section-toggle="supply"
+        draggable="true"
         role="button"
         tabindex="0"
         aria-expanded="true"
         aria-controls="supplySectionBody"
       >
         <div class="section-head-left">
+          <button
+            type="button"
+            class="section-drag-handle"
+            data-section-drag="supply"
+            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
+            aria-label="Reordenar sección ¿Dónde están los tokens hoy?"
+          >
+            <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+              <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="11.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
@@ -229,12 +266,29 @@
         class="section-accordion-head"
         id="flowToggleBar"
         data-section-toggle="flow"
+        draggable="true"
         role="button"
         tabindex="0"
         aria-expanded="true"
         aria-controls="flowSectionBody"
       >
         <div class="section-head-left">
+          <button
+            type="button"
+            class="section-drag-handle"
+            data-section-drag="flow"
+            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
+            aria-label="Reordenar sección Flujo DeFi"
+          >
+            <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+              <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="11.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
@@ -297,12 +351,29 @@
         class="section-accordion-head"
         id="redemptionsToggleBar"
         data-section-toggle="redemptions"
+        draggable="true"
         role="button"
         tabindex="0"
         aria-expanded="true"
         aria-controls="redemptionsSectionBody"
       >
         <div class="section-head-left">
+          <button
+            type="button"
+            class="section-drag-handle"
+            data-section-drag="redemptions"
+            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
+            aria-label="Reordenar sección Redenciones Primarias"
+          >
+            <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+              <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="11.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
@@ -382,12 +453,29 @@
         class="section-accordion-head"
         id="detailToggleBar"
         data-section-toggle="detail"
+        draggable="true"
         role="button"
         tabindex="0"
         aria-expanded="true"
         aria-controls="detailSectionBody"
       >
         <div class="section-head-left">
+          <button
+            type="button"
+            class="section-drag-handle"
+            data-section-drag="detail"
+            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
+            aria-label="Reordenar sección Movimientos y Posiciones"
+          >
+            <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+              <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="2.5" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="7" r="1.25" fill="currentColor" />
+              <circle cx="2.5" cy="11.5" r="1.25" fill="currentColor" />
+              <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
@@ -475,6 +563,7 @@
         </div>
       </div>
     </section>
+    </div>
 
     <footer class="site-footer">
       <span>Datos en vivo desde Ethereum Mainnet (RPC público keyless + Blockscout + DexScreener + Curve Prices + Pendle). Solo lectura, sin wallets ni claves.</span>

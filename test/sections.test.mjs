@@ -7,12 +7,20 @@ import { fileURLToPath } from "node:url";
 import {
   SECTION_STATES_KEY,
   LEGACY_PRICE_EXPANDED_KEY,
+  SECTION_ORDER_KEY,
   SECTION_IDS,
   DEFAULT_SECTION_EXPANDED,
+  DEFAULT_SECTION_ORDER,
   loadSectionStates,
   saveSectionStates,
   setSectionState,
   toggleSectionState,
+  normalizeSectionOrder,
+  loadSectionOrder,
+  saveSectionOrder,
+  isDefaultSectionOrder,
+  reorderSection,
+  moveSectionByStep,
 } from "../public/sections.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -154,5 +162,89 @@ test("index.html declares matching collapsible markup for every SECTION_ID with 
       seen.has(bodyId),
       `Missing aria-controls target #${bodyId} for section ${sectionId}`
     );
+
+    assert.match(
+      html,
+      new RegExp(`data-section-toggle="${sectionId}"[\\s\\S]*?draggable="true"`),
+      `Missing draggable="true" on toggle bar for ${sectionId}`
+    );
+    assert.match(
+      html,
+      new RegExp(`data-section-drag="${sectionId}"`),
+      `Missing drag grip handle for ${sectionId}`
+    );
   }
+
+  assert.ok(seen.has("sectionsStack"), "Missing #sectionsStack container");
+  assert.ok(seen.has("resetOrderBtn"), "Missing #resetOrderBtn button");
+});
+
+test("normalizeSectionOrder deduplicates, drops unknown IDs, and appends missing sections", () => {
+  assert.deepEqual(normalizeSectionOrder(null), [...DEFAULT_SECTION_ORDER]);
+  assert.deepEqual(normalizeSectionOrder("invalid"), [...DEFAULT_SECTION_ORDER]);
+  assert.deepEqual(
+    normalizeSectionOrder(["detail", "price", "detail", "unknown", "flow"]),
+    ["detail", "price", "flow", "supply", "redemptions"]
+  );
+});
+
+test("loadSectionOrder, saveSectionOrder, and isDefaultSectionOrder handle persistence and fallbacks", () => {
+  const empty = createMemoryStorage();
+  assert.deepEqual(loadSectionOrder(empty), [...DEFAULT_SECTION_ORDER]);
+  assert.equal(isDefaultSectionOrder(loadSectionOrder(empty)), true);
+
+  const custom = ["flow", "detail", "price", "supply", "redemptions"];
+  const saved = saveSectionOrder(custom, empty);
+  assert.deepEqual(saved, custom);
+  assert.equal(isDefaultSectionOrder(saved), false);
+  assert.deepEqual(loadSectionOrder(empty), custom);
+
+  const corrupt = createMemoryStorage({ [SECTION_ORDER_KEY]: "{bad-json" });
+  assert.deepEqual(loadSectionOrder(corrupt), [...DEFAULT_SECTION_ORDER]);
+
+  const throwing = {
+    getItem() {
+      throw new Error("denied");
+    },
+    setItem() {
+      throw new Error("denied");
+    },
+  };
+  assert.deepEqual(loadSectionOrder(throwing), [...DEFAULT_SECTION_ORDER]);
+  assert.deepEqual(saveSectionOrder(custom, throwing), custom);
+});
+
+test("reorderSection moves dragged section before/after target immutably", () => {
+  const base = ["price", "supply", "flow", "redemptions", "detail"];
+
+  // Move detail to the top (before price)
+  const movedUp = reorderSection(base, "detail", "price", "before");
+  assert.deepEqual(movedUp, ["detail", "price", "supply", "flow", "redemptions"]);
+  assert.deepEqual(base, ["price", "supply", "flow", "redemptions", "detail"]);
+
+  // Move price after flow
+  const movedDown = reorderSection(base, "price", "flow", "after");
+  assert.deepEqual(movedDown, ["supply", "flow", "price", "redemptions", "detail"]);
+
+  // Self-drop and unknown IDs are no-ops
+  assert.deepEqual(reorderSection(base, "flow", "flow", "before"), base);
+  assert.deepEqual(reorderSection(base, "unknown", "flow", "before"), base);
+  assert.deepEqual(reorderSection(base, "flow", "unknown", "after"), base);
+});
+
+test("moveSectionByStep steps through visible sections cleanly and skips hidden ones", () => {
+  const base = ["price", "supply", "flow", "redemptions", "detail"];
+  const visibleNoRedemptions = ["price", "supply", "flow", "detail"];
+
+  // Moving detail up when redemptions is hidden skips redemptions to sit before flow
+  const stepUp = moveSectionByStep(base, "detail", -1, visibleNoRedemptions);
+  assert.deepEqual(stepUp, ["price", "supply", "detail", "flow", "redemptions"]);
+
+  // Moving flow down when redemptions is hidden skips redemptions to sit after detail
+  const stepDown = moveSectionByStep(base, "flow", 1, visibleNoRedemptions);
+  assert.deepEqual(stepDown, ["price", "supply", "redemptions", "detail", "flow"]);
+
+  // Boundary clamps cleanly
+  assert.deepEqual(moveSectionByStep(base, "price", -1, visibleNoRedemptions), base);
+  assert.deepEqual(moveSectionByStep(base, "detail", 1, visibleNoRedemptions), base);
 });

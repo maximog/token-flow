@@ -27,10 +27,16 @@ import {
   createAutoRefreshController,
 } from "./auto-refresh.js";
 import {
+  DEFAULT_SECTION_ORDER,
   loadSectionStates,
   saveSectionStates,
   setSectionState,
   toggleSectionState,
+  loadSectionOrder,
+  saveSectionOrder,
+  isDefaultSectionOrder,
+  reorderSection,
+  moveSectionByStep,
 } from "./sections.js";
 import {
   shortAddr,
@@ -72,8 +78,9 @@ const state = {
   showLimit: 100,
   redemptionMinApx: 250_000,
   redemptionsData: null,
-  // Collapsible section states (persisted in localStorage)
+  // Collapsible & reorderable section states (persisted in localStorage)
   sections: loadSectionStates(),
+  sectionOrder: loadSectionOrder(),
   // Independent DEX Price Chart state
   priceRange: "7d",
   apyQuote: "USDC", // "USDC" | "apxUSD"
@@ -256,6 +263,187 @@ function setSectionExpanded(id, expanded) {
 function toggleSection(id) {
   const next = toggleSectionState(state.sections, id);
   setSectionExpanded(id, next[id]);
+}
+
+function applySectionOrder() {
+  const stack = $("sectionsStack");
+  if (!stack) return;
+  for (const id of state.sectionOrder) {
+    const dom = SECTION_DOM[id];
+    const panel = dom ? $(dom.panel) : null;
+    if (panel) stack.appendChild(panel);
+  }
+  const resetBtn = $("resetOrderBtn");
+  if (resetBtn) {
+    resetBtn.hidden = isDefaultSectionOrder(state.sectionOrder);
+  }
+}
+
+function commitSectionOrder(nextOrder) {
+  state.sectionOrder = saveSectionOrder(nextOrder);
+  applySectionOrder();
+}
+
+function getVisibleSectionIds() {
+  return state.sectionOrder.filter((id) => {
+    const dom = SECTION_DOM[id];
+    const panel = dom ? $(dom.panel) : null;
+    return Boolean(panel && !panel.hidden);
+  });
+}
+
+function bindSectionDragAndDrop() {
+  const stack = $("sectionsStack");
+  if (!stack) return;
+
+  let draggedId = null;
+  let dropTargetId = null;
+  let dropPosition = null;
+
+  function clearDropIndicators() {
+    draggedId = null;
+    dropTargetId = null;
+    dropPosition = null;
+    for (const dom of Object.values(SECTION_DOM)) {
+      const panel = $(dom.panel);
+      if (panel) panel.classList.remove("is-dragging", "is-drop-before", "is-drop-after");
+    }
+  }
+
+  function setDropTarget(targetId, position) {
+    if (dropTargetId === targetId && dropPosition === position) return;
+    for (const dom of Object.values(SECTION_DOM)) {
+      const panel = $(dom.panel);
+      if (panel) panel.classList.remove("is-drop-before", "is-drop-after");
+    }
+    dropTargetId = targetId;
+    dropPosition = position;
+    if (targetId && position) {
+      const targetPanel = $(SECTION_DOM[targetId]?.panel);
+      if (targetPanel) {
+        targetPanel.classList.add(position === "after" ? "is-drop-after" : "is-drop-before");
+      }
+    }
+  }
+
+  function computeDropPosition(panel, clientY) {
+    const rect = panel.getBoundingClientRect();
+    return clientY < rect.top + rect.height / 2 ? "before" : "after";
+  }
+
+  function commitActiveDrop() {
+    if (draggedId && dropTargetId && draggedId !== dropTargetId) {
+      const nextOrder = reorderSection(
+        state.sectionOrder,
+        draggedId,
+        dropTargetId,
+        dropPosition || "before"
+      );
+      commitSectionOrder(nextOrder);
+    }
+    clearDropIndicators();
+  }
+
+  for (const [id, dom] of Object.entries(SECTION_DOM)) {
+    const panel = $(dom.panel);
+    const toggleBar = $(dom.toggle);
+    if (!panel || !toggleBar) continue;
+
+    // Desktop HTML5 Drag & Drop on section header (with compact header drag ghost)
+    toggleBar.addEventListener("dragstart", (e) => {
+      if (e.target.closest("a")) {
+        e.preventDefault();
+        return;
+      }
+      draggedId = id;
+      panel.classList.add("is-dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", id);
+        if (typeof e.dataTransfer.setDragImage === "function") {
+          const rect = toggleBar.getBoundingClientRect();
+          const offX = Math.max(0, Math.min(rect.width - 10, (e.clientX || rect.left + 20) - rect.left));
+          const offY = Math.max(0, Math.min(rect.height - 4, (e.clientY || rect.top + 20) - rect.top));
+          e.dataTransfer.setDragImage(toggleBar, offX, offY);
+        }
+      }
+    });
+
+    toggleBar.addEventListener("dragend", clearDropIndicators);
+
+    panel.addEventListener("dragover", (e) => {
+      if (!draggedId || draggedId === id) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      setDropTarget(id, computeDropPosition(panel, e.clientY));
+    });
+
+    panel.addEventListener("drop", (e) => {
+      if (!draggedId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (draggedId !== id) {
+        setDropTarget(id, computeDropPosition(panel, e.clientY));
+      }
+      commitActiveDrop();
+    });
+
+    // Touch Drag & Drop + Keyboard ArrowUp/ArrowDown on the grip handle
+    const handle = toggleBar.querySelector(`[data-section-drag="${id}"]`);
+    if (handle) {
+      handle.addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return;
+        draggedId = id;
+        panel.classList.add("is-dragging");
+      });
+
+      handle.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!draggedId || !e.touches[0]) return;
+          e.preventDefault();
+          const t = e.touches[0];
+          const hovered = document.elementFromPoint(t.clientX, t.clientY)?.closest(".collapsible-panel");
+          const targetId = hovered?.dataset?.section;
+          if (targetId && targetId !== draggedId && SECTION_DOM[targetId]) {
+            setDropTarget(targetId, computeDropPosition(hovered, t.clientY));
+          } else if (hovered?.dataset?.section === draggedId) {
+            setDropTarget(null, null);
+          }
+        },
+        { passive: false }
+      );
+
+      handle.addEventListener("touchend", commitActiveDrop);
+      handle.addEventListener("touchcancel", clearDropIndicators);
+
+      handle.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        const delta = e.key === "ArrowUp" ? -1 : 1;
+        const nextOrder = moveSectionByStep(state.sectionOrder, id, delta, getVisibleSectionIds());
+        commitSectionOrder(nextOrder);
+        handle.focus();
+      });
+    }
+  }
+
+  // Allow dropping in the vertical gap between panels
+  stack.addEventListener("dragover", (e) => {
+    if (!draggedId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  });
+
+  stack.addEventListener("drop", (e) => {
+    if (!draggedId) return;
+    e.preventDefault();
+    commitActiveDrop();
+  });
+
+  $("resetOrderBtn")?.addEventListener("click", () => {
+    commitSectionOrder([...DEFAULT_SECTION_ORDER]);
+  });
 }
 
 function effectivePriceQuote(token) {
@@ -1181,6 +1369,8 @@ function bindEvents() {
     });
   }
 
+  bindSectionDragAndDrop();
+
   $("priceRangeGroup").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-range]");
     if (!btn) return;
@@ -1295,6 +1485,7 @@ function switchTab(tab) {
 parseInitialHash();
 $("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.hours) === state.hours));
 renderTokenSwitcher();
+applySectionOrder();
 syncAllSectionsChrome();
 syncPricePanelChrome();
 bindEvents();
