@@ -43,9 +43,22 @@
           </div>
         </div>
 
-        <button type="button" class="btn-refresh" id="refreshBtn" title="Actualizar datos on-chain">
-          <span class="refresh-icon">↻</span> Actualizar
-        </button>
+        <div class="refresh-controls">
+          <button
+            type="button"
+            class="btn-auto-refresh is-active"
+            id="autoRefreshBtn"
+            aria-pressed="true"
+            title="Auto-actualización cada 5 min activa (se pausa en segundo plano). Clic para desactivar."
+          >
+            <span class="auto-dot" aria-hidden="true"></span>
+            <span id="autoRefreshLabel">Auto 5:00</span>
+          </button>
+
+          <button type="button" class="btn-refresh" id="refreshBtn" title="Actualizar datos on-chain">
+            <span class="refresh-icon">↻</span> Actualizar
+          </button>
+        </div>
       </div>
     </header>
 

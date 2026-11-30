@@ -22,6 +22,11 @@ import { renderSankey } from "./sankey.js";
 import { renderTimeline } from "./timeline.js";
 import { renderPriceChart, computePriceStats } from "./price-chart.js";
 import {
+  AUTO_REFRESH_INTERVAL_MS,
+  formatCountdown,
+  createAutoRefreshController,
+} from "./auto-refresh.js";
+import {
   shortAddr,
   formatCompactUsd,
   formatExactUsd,
@@ -36,12 +41,21 @@ import {
 
 const CUSTOM_TOKENS_KEY = "tokenflow.customTokens.v1";
 const PRICE_EXPANDED_KEY = "tokenflow.priceExpanded.v1";
+const AUTO_REFRESH_KEY = "tokenflow.autoRefresh.v1";
 
 function loadSavedPriceExpanded() {
   try {
     return localStorage.getItem(PRICE_EXPANDED_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+function loadSavedAutoRefresh() {
+  try {
+    return localStorage.getItem(AUTO_REFRESH_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -130,6 +144,42 @@ let loadSeq = 0;
 let priceSeq = 0;
 let chartSeq = 0;
 const execPriceByFlowId = new Map(); // flow.id -> result | null (cached per flow leg)
+
+function updateAutoRefreshUi(arState) {
+  const btn = $("autoRefreshBtn");
+  const label = $("autoRefreshLabel");
+  if (!btn || !label) return;
+
+  btn.classList.toggle("is-active", arState.enabled && !arState.paused);
+  btn.classList.toggle("is-paused", arState.enabled && arState.paused);
+  btn.setAttribute("aria-pressed", String(arState.enabled));
+
+  if (!arState.enabled) {
+    label.textContent = "Auto Off";
+    btn.title = "Auto-actualización desactivada. Clic para activar cada 5 min.";
+  } else if (arState.busy) {
+    label.textContent = "Auto …";
+    btn.title = "Actualizando datos on-chain…";
+  } else if (arState.paused) {
+    label.textContent = "Auto (pausa)";
+    btn.title = "Auto-actualización pausada mientras la pestaña está en segundo plano.";
+  } else {
+    label.textContent = `Auto ${formatCountdown(arState.remainingMs)}`;
+    btn.title = "Auto-actualización cada 5 min activa (se pausa en segundo plano). Clic para desactivar.";
+  }
+}
+
+const autoRefresh = createAutoRefreshController({
+  intervalMs: AUTO_REFRESH_INTERVAL_MS,
+  enabled: loadSavedAutoRefresh(),
+  isHiddenFn: () => document.hidden,
+  isBusyFn: () => state.loading || state.priceLoading,
+  onRefresh: () => {
+    loadAndRender({ forceRefresh: true });
+    if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
+  },
+  onTick: updateAutoRefreshUi,
+});
 
 function effectivePriceQuote(token) {
   if (token.id === "apyUSD") return state.apyQuote === "apxUSD" ? "apxUSD" : "USDC";
@@ -411,6 +461,7 @@ async function loadAndRender({ forceRefresh = false } = {}) {
 
   setError(null);
   state.loading = true;
+  autoRefresh.markRefreshed();
   setStatus(`Consultando ${token.symbol} (${windowLabel(state.hours)})…`, "loading");
 
   try {
@@ -458,7 +509,10 @@ async function loadAndRender({ forceRefresh = false } = {}) {
     setStatus("Error al consultar Ethereum RPC", "error");
     setError(`No se pudieron cargar los datos on-chain: ${err?.message || err}. Probá actualizar en unos segundos.`);
   } finally {
-    if (mySeq === loadSeq) state.loading = false;
+    if (mySeq === loadSeq) {
+      state.loading = false;
+      autoRefresh.markRefreshed();
+    }
   }
 }
 
@@ -1009,6 +1063,19 @@ function bindEvents() {
     renderAll();
   });
 
+  $("autoRefreshBtn").addEventListener("click", () => {
+    const next = autoRefresh.toggle();
+    try {
+      localStorage.setItem(AUTO_REFRESH_KEY, next ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    autoRefresh.handleVisibilityChange();
+  });
+
   $("refreshBtn").addEventListener("click", () => {
     loadAndRender({ forceRefresh: true });
     if (state.priceExpanded) loadAndRenderPriceChart({ forceRefresh: true });
@@ -1138,5 +1205,6 @@ $("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is
 renderTokenSwitcher();
 syncPricePanelChrome();
 bindEvents();
+autoRefresh.start();
 loadAndRender();
 if (state.priceExpanded) loadAndRenderPriceChart();
