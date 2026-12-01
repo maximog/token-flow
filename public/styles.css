@@ -353,6 +353,7 @@ html, body {
 .sections-stack {
   display: flex;
   flex-direction: column;
+  overflow-anchor: none;
 }
 
 .error-banner {
@@ -482,6 +483,7 @@ html, body {
 .price-panel {
   padding: 0;
   overflow: hidden;
+  overflow-anchor: none;
   transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 

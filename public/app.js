@@ -37,6 +37,7 @@ import {
   isDefaultSectionOrder,
   reorderSection,
   moveSectionByStep,
+  syncContainerOrder,
 } from "./sections.js";
 import {
   shortAddr,
@@ -265,23 +266,56 @@ function toggleSection(id) {
   setSectionExpanded(id, next[id]);
 }
 
-function applySectionOrder() {
+let scrollRestoreRafId = null;
+
+function restoreScrollPosition(x, y) {
+  if (window.scrollX !== x || window.scrollY !== y) {
+    window.scrollTo(x, y);
+  }
+  if (scrollRestoreRafId !== null) {
+    cancelAnimationFrame(scrollRestoreRafId);
+  }
+  scrollRestoreRafId = requestAnimationFrame(() => {
+    scrollRestoreRafId = null;
+    if (window.scrollX !== x || window.scrollY !== y) {
+      window.scrollTo(x, y);
+    }
+  });
+}
+
+function applySectionOrder({ movedId = null, preserveScroll = false } = {}) {
   const stack = $("sectionsStack");
   if (!stack) return;
+
+  const prevX = preserveScroll ? window.scrollX : 0;
+  const prevY = preserveScroll ? window.scrollY : 0;
+  if (preserveScroll) {
+    stack.style.minHeight = `${stack.offsetHeight}px`;
+  }
+
+  const desiredPanels = [];
   for (const id of state.sectionOrder) {
     const dom = SECTION_DOM[id];
     const panel = dom ? $(dom.panel) : null;
-    if (panel) stack.appendChild(panel);
+    if (panel) desiredPanels.push(panel);
   }
+  const movedPanel = movedId ? $(SECTION_DOM[movedId]?.panel) : null;
+  syncContainerOrder(stack, desiredPanels, movedPanel);
+
   const resetBtn = $("resetOrderBtn");
   if (resetBtn) {
     resetBtn.hidden = isDefaultSectionOrder(state.sectionOrder);
   }
+
+  if (preserveScroll) {
+    stack.style.minHeight = "";
+    restoreScrollPosition(prevX, prevY);
+  }
 }
 
-function commitSectionOrder(nextOrder) {
+function commitSectionOrder(nextOrder, { movedId = null, preserveScroll = true } = {}) {
   state.sectionOrder = saveSectionOrder(nextOrder);
-  applySectionOrder();
+  applySectionOrder({ movedId, preserveScroll });
 }
 
 function getVisibleSectionIds() {
@@ -299,6 +333,7 @@ function bindSectionDragAndDrop() {
   let draggedId = null;
   let dropTargetId = null;
   let dropPosition = null;
+  let pendingDragEndScroll = null;
 
   function clearDropIndicators() {
     draggedId = null;
@@ -333,13 +368,14 @@ function bindSectionDragAndDrop() {
 
   function commitActiveDrop() {
     if (draggedId && dropTargetId && draggedId !== dropTargetId) {
+      pendingDragEndScroll = { x: window.scrollX, y: window.scrollY };
       const nextOrder = reorderSection(
         state.sectionOrder,
         draggedId,
         dropTargetId,
         dropPosition || "before"
       );
-      commitSectionOrder(nextOrder);
+      commitSectionOrder(nextOrder, { movedId: draggedId, preserveScroll: true });
     }
     clearDropIndicators();
   }
@@ -355,7 +391,11 @@ function bindSectionDragAndDrop() {
         e.preventDefault();
         return;
       }
+      if (document.activeElement instanceof HTMLElement && stack.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
       draggedId = id;
+      pendingDragEndScroll = null;
       panel.classList.add("is-dragging");
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "move";
@@ -369,7 +409,14 @@ function bindSectionDragAndDrop() {
       }
     });
 
-    toggleBar.addEventListener("dragend", clearDropIndicators);
+    toggleBar.addEventListener("dragend", () => {
+      const savedScroll = pendingDragEndScroll;
+      pendingDragEndScroll = null;
+      clearDropIndicators();
+      if (savedScroll) {
+        restoreScrollPosition(savedScroll.x, savedScroll.y);
+      }
+    });
 
     panel.addEventListener("dragover", (e) => {
       if (!draggedId || draggedId === id) return;
@@ -394,6 +441,7 @@ function bindSectionDragAndDrop() {
       handle.addEventListener("touchstart", (e) => {
         if (e.touches.length !== 1) return;
         draggedId = id;
+        pendingDragEndScroll = null;
         panel.classList.add("is-dragging");
       });
 
@@ -414,16 +462,23 @@ function bindSectionDragAndDrop() {
         { passive: false }
       );
 
-      handle.addEventListener("touchend", commitActiveDrop);
-      handle.addEventListener("touchcancel", clearDropIndicators);
+      handle.addEventListener("touchend", () => {
+        commitActiveDrop();
+        pendingDragEndScroll = null;
+      });
+      handle.addEventListener("touchcancel", () => {
+        pendingDragEndScroll = null;
+        clearDropIndicators();
+      });
 
       handle.addEventListener("keydown", (e) => {
         if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
         e.preventDefault();
         const delta = e.key === "ArrowUp" ? -1 : 1;
         const nextOrder = moveSectionByStep(state.sectionOrder, id, delta, getVisibleSectionIds());
-        commitSectionOrder(nextOrder);
-        handle.focus();
+        commitSectionOrder(nextOrder, { movedId: id, preserveScroll: true });
+        handle.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: "nearest" });
       });
     }
   }
@@ -442,7 +497,7 @@ function bindSectionDragAndDrop() {
   });
 
   $("resetOrderBtn")?.addEventListener("click", () => {
-    commitSectionOrder([...DEFAULT_SECTION_ORDER]);
+    commitSectionOrder([...DEFAULT_SECTION_ORDER], { preserveScroll: true });
   });
 }
 
