@@ -21,10 +21,12 @@ import {
   isDefaultSectionOrder,
   reorderSection,
   moveSectionByStep,
+  syncContainerOrder,
 } from "../public/sections.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = path.resolve(__dirname, "..", "public", "index.html");
+const STYLES_CSS_PATH = path.resolve(__dirname, "..", "public", "styles.css");
 
 function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -247,4 +249,90 @@ test("moveSectionByStep steps through visible sections cleanly and skips hidden 
   // Boundary clamps cleanly
   assert.deepEqual(moveSectionByStep(base, "price", -1, visibleNoRedemptions), base);
   assert.deepEqual(moveSectionByStep(base, "detail", 1, visibleNoRedemptions), base);
+});
+
+function createFakeDomContainer(ids) {
+  const children = [];
+  const container = {
+    get children() {
+      return children;
+    },
+    insertBeforeCalls: [],
+    insertBefore(node, refNode) {
+      this.insertBeforeCalls.push({ id: node.id, refId: refNode ? refNode.id : null });
+      const oldIdx = children.indexOf(node);
+      if (oldIdx !== -1) children.splice(oldIdx, 1);
+      if (refNode) {
+        const refIdx = children.indexOf(refNode);
+        children.splice(refIdx === -1 ? children.length : refIdx, 0, node);
+      } else {
+        children.push(node);
+      }
+      node.parentNode = container;
+      for (let i = 0; i < children.length; i++) {
+        children[i].nextSibling = children[i + 1] || null;
+      }
+    },
+  };
+  const nodes = {};
+  for (const id of ids) {
+    const node = { id, parentNode: null, nextSibling: null };
+    nodes[id] = node;
+    container.insertBefore(node, null);
+  }
+  container.insertBeforeCalls.length = 0;
+  return { container, nodes };
+}
+
+test("syncContainerOrder avoids unnecessary DOM mutations and moves only the dragged node", () => {
+  const { container, nodes } = createFakeDomContainer(["price", "supply", "flow", "detail"]);
+
+  // Already ordered -> 0 insertBefore calls
+  const noOps = syncContainerOrder(
+    container,
+    [nodes.price, nodes.supply, nodes.flow, nodes.detail]
+  );
+  assert.equal(noOps, 0);
+  assert.equal(container.insertBeforeCalls.length, 0);
+
+  // Move detail up before supply -> exactly 1 insertBefore call
+  const movesUp = syncContainerOrder(
+    container,
+    [nodes.price, nodes.detail, nodes.supply, nodes.flow],
+    nodes.detail
+  );
+  assert.equal(movesUp, 1);
+  assert.equal(container.insertBeforeCalls.length, 1);
+  assert.deepEqual(
+    container.children.map((n) => n.id),
+    ["price", "detail", "supply", "flow"]
+  );
+
+  // Move price down to the end -> exactly 1 insertBefore call
+  container.insertBeforeCalls.length = 0;
+  const movesDown = syncContainerOrder(
+    container,
+    [nodes.detail, nodes.supply, nodes.flow, nodes.price],
+    nodes.price
+  );
+  assert.equal(movesDown, 1);
+  assert.equal(container.insertBeforeCalls.length, 1);
+  assert.deepEqual(
+    container.children.map((n) => n.id),
+    ["detail", "supply", "flow", "price"]
+  );
+
+  // Arbitrary permutation without movedNode reconciles cleanly
+  container.insertBeforeCalls.length = 0;
+  syncContainerOrder(container, [nodes.flow, nodes.price, nodes.detail, nodes.supply]);
+  assert.deepEqual(
+    container.children.map((n) => n.id),
+    ["flow", "price", "detail", "supply"]
+  );
+});
+
+test("styles.css disables CSS scroll anchoring on sections stack and panels", () => {
+  const css = fs.readFileSync(STYLES_CSS_PATH, "utf8");
+  assert.match(css, /\.sections-stack\s*\{[^}]*overflow-anchor:\s*none;/);
+  assert.match(css, /\.collapsible-panel[\s\S]*?overflow-anchor:\s*none;/);
 });

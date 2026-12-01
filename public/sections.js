@@ -217,3 +217,36 @@ export function moveSectionByStep(order, sectionId, delta, visibleIds = SECTION_
   const targetId = visibleOrder[targetVIdx];
   return reorderSection(normalized, sectionId, targetId, delta < 0 ? "before" : "after");
 }
+
+/**
+ * Reorder children inside `container` to match `desiredNodes` with minimal DOM
+ * mutations (at most 1 `insertBefore` when moving a single node), preventing
+ * unnecessary detachments that trigger browser scroll-to-top jumps.
+ */
+export function syncContainerOrder(container, desiredNodes, movedNode = null) {
+  if (!container || !Array.isArray(desiredNodes)) return 0;
+  let moves = 0;
+
+  if (movedNode) {
+    const idx = desiredNodes.indexOf(movedNode);
+    if (idx !== -1) {
+      const nextSibling = desiredNodes[idx + 1] || null;
+      if (movedNode.nextSibling !== nextSibling || movedNode.parentNode !== container) {
+        container.insertBefore(movedNode, nextSibling);
+        moves++;
+      }
+    }
+  }
+
+  for (let i = 0; i < desiredNodes.length; i++) {
+    const node = desiredNodes[i];
+    if (!node) continue;
+    const currentAtIdx = container.children[i] || null;
+    if (currentAtIdx !== node) {
+      container.insertBefore(node, currentAtIdx);
+      moves++;
+    }
+  }
+
+  return moves;
+}
