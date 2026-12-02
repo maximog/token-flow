@@ -88,6 +88,8 @@ const state = {
   priceSeries: null,
   priceLoading: false,
   priceError: null,
+  priceYDomain: null,
+  priceYDomainKey: null,
   loading: false,
   snapshot: null,
   collapsed: null,
@@ -149,6 +151,7 @@ function windowLabel(hours) {
 let loadSeq = 0;
 let priceSeq = 0;
 let chartSeq = 0;
+let priceChartCtrl = null;
 const execPriceByFlowId = new Map(); // flow.id -> result | null (cached per flow leg)
 
 function updateAutoRefreshUi(arState) {
@@ -576,6 +579,21 @@ function getPriceRefLine(token, quote) {
   return null;
 }
 
+function priceSeriesKey(token, quote, rangeId) {
+  return `${token.id}:${quote}:${rangeId}`;
+}
+
+function syncPriceYResetBtn() {
+  const btn = $("priceYResetBtn");
+  if (btn) btn.hidden = !state.priceYDomain;
+}
+
+function resetPriceYDomain() {
+  state.priceYDomain = null;
+  state.priceYDomainKey = null;
+  syncPriceYResetBtn();
+}
+
 function renderPricePanel() {
   const token = currentToken();
   const quote = effectivePriceQuote(token);
@@ -591,6 +609,8 @@ function renderPricePanel() {
   const srcChip = $("priceSourceChip");
 
   if (state.priceLoading) {
+    priceChartCtrl = null;
+    $("priceYResetBtn").hidden = true;
     container.innerHTML = `<div class="price-empty">Cargando precio DEX (${escapeHtml(token.symbol)} / ${escapeHtml(quote)} · ${escapeHtml(state.priceRange)})…</div>`;
     lowEl.textContent = "—";
     highEl.textContent = "—";
@@ -599,6 +619,8 @@ function renderPricePanel() {
   }
 
   if (state.priceError) {
+    priceChartCtrl = null;
+    $("priceYResetBtn").hidden = true;
     container.innerHTML = `<div class="price-empty">${escapeHtml(state.priceError)}</div>`;
     lowEl.textContent = "—";
     highEl.textContent = "—";
@@ -643,13 +665,26 @@ function renderPricePanel() {
     srcChip.style.pointerEvents = "none";
   }
 
-  renderPriceChart(container, s, {
+  const seriesKey = priceSeriesKey(token, quote, state.priceRange);
+  if (state.priceYDomainKey !== seriesKey) {
+    state.priceYDomain = null;
+    state.priceYDomainKey = null;
+  }
+
+  priceChartCtrl = renderPriceChart(container, s, {
     quote,
     rangeId: state.priceRange,
     refLine,
     tooltipEl: $("priceTooltip"),
     accent: token.accent || "#38bdf8",
+    yDomain: state.priceYDomain,
+    onYDomainChange: (dom) => {
+      state.priceYDomain = dom;
+      state.priceYDomainKey = dom ? seriesKey : null;
+      syncPriceYResetBtn();
+    },
   });
+  syncPriceYResetBtn();
 }
 
 async function loadAndRenderPriceChart({ forceRefresh = false } = {}) {
@@ -725,6 +760,7 @@ function renderTokenSwitcher() {
       state.showLimit = 100;
       state.priceSeries = null;
       state.priceError = null;
+      resetPriceYDomain();
       renderTokenSwitcher();
       syncPricePanelChrome();
       loadAndRender();
@@ -1432,6 +1468,7 @@ function bindEvents() {
     const range = btn.dataset.range;
     if (!range || range === state.priceRange) return;
     state.priceRange = range;
+    resetPriceYDomain();
     syncPricePanelChrome();
     loadAndRenderPriceChart();
   });
@@ -1442,8 +1479,15 @@ function bindEvents() {
     const quote = btn.dataset.quote;
     if (!quote || quote === state.apyQuote) return;
     state.apyQuote = quote;
+    resetPriceYDomain();
     syncPricePanelChrome();
     loadAndRenderPriceChart();
+  });
+
+  $("priceYResetBtn").addEventListener("click", () => {
+    resetPriceYDomain();
+    if (priceChartCtrl) priceChartCtrl.resetYScale();
+    else renderPricePanel();
   });
 
   $("jumpHoldersBtn").addEventListener("click", () => {
@@ -1509,6 +1553,7 @@ function bindEvents() {
       state.activeLinkKey = null;
       state.priceSeries = null;
       state.priceError = null;
+      resetPriceYDomain();
       closeCustomModal();
       renderTokenSwitcher();
       syncPricePanelChrome();
