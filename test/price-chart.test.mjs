@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   PRICE_INTERVALS,
@@ -7,9 +10,18 @@ import {
   dividePriceSeries,
   loadDexPriceHistory,
 } from "../public/rpc.js";
-import { computePriceStats, computeYDomain } from "../public/price-chart.js";
+import {
+  computePriceStats,
+  computeYDomain,
+  scaleYDomain,
+  panYDomain,
+  formatYAxisTick,
+} from "../public/price-chart.js";
 import { formatDexPrice, formatPriceAxisLabelArg } from "../public/format.js";
 import { TOKENS, APYX_CONTRACTS } from "../public/registry.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
 
 test("PRICE_INTERVALS exposes 6h, 24h, 3d, 7d, 30d, and 90d with increasing durations", () => {
   const keys = Object.keys(PRICE_INTERVALS);
@@ -178,4 +190,113 @@ test("computePriceStats, computeYDomain, and formatDexPrice handle stablecoin an
   // Axis formatting in ART (UTC-3)
   assert.match(formatPriceAxisLabelArg(1795894200, "24h"), /^\d{2}:\d{2}$/);
   assert.match(formatPriceAxisLabelArg(1795894200, "90d"), /^\d{2}\/\d{2}$/);
+});
+
+test("scaleYDomain preserves exact start domain on zero drag (no jump)", () => {
+  const start = { yMin: 0.9775, yMax: 1.0024 };
+  const res = scaleYDomain(start, 0, {
+    dataMin: 0.9799,
+    dataMax: 0.9870,
+    autoSpan: start.yMax - start.yMin,
+  });
+  assert.deepEqual(res, start);
+});
+
+test("scaleYDomain zooms IN (deltaY < 0) on Peg-skewed domain by collapsing wasted Peg space first", () => {
+  const start = { yMin: 0.9775, yMax: 1.0024 };
+  const dataMin = 0.9799;
+  const dataMax = 0.9870;
+  const dataMid = (dataMin + dataMax) / 2;
+  const autoSpan = start.yMax - start.yMin;
+
+  // Mild zoom-in: span shrinks and yMax drops to shed Peg whitespace while data stays visible
+  const mild = scaleYDomain(start, -60, { dataMin, dataMax, autoSpan });
+  assert.ok(mild.yMax - mild.yMin < autoSpan);
+  assert.ok(mild.yMax < start.yMax);
+  assert.ok(mild.yMin >= start.yMin);
+  assert.ok(mild.yMin <= dataMin && mild.yMax >= dataMax);
+
+  // Deeper zoom-in: centers tightly around dataMid
+  const deep = scaleYDomain(start, -220, { dataMin, dataMax, autoSpan });
+  const deepMid = (deep.yMin + deep.yMax) / 2;
+  assert.ok(Math.abs(deepMid - dataMid) < 1e-4);
+});
+
+test("scaleYDomain zooms IN symmetrically when data sits above reference line", () => {
+  const start = { yMin: 0.997, yMax: 1.022 };
+  const dataMin = 1.012;
+  const dataMax = 1.019;
+  const autoSpan = start.yMax - start.yMin;
+
+  const zoomed = scaleYDomain(start, -70, { dataMin, dataMax, autoSpan });
+  assert.ok(zoomed.yMax - zoomed.yMin < autoSpan);
+  assert.ok(zoomed.yMin > start.yMin);
+  assert.ok(zoomed.yMax <= start.yMax);
+  assert.ok(zoomed.yMin <= dataMin && zoomed.yMax >= dataMax);
+});
+
+test("scaleYDomain zooms OUT (deltaY > 0), clamps yMin >= 0, and enforces span bounds", () => {
+  const start = { yMin: 0.9775, yMax: 1.0024 };
+  const opts = { dataMin: 0.9799, dataMax: 0.9870, autoSpan: start.yMax - start.yMin };
+
+  const out = scaleYDomain(start, 100, opts);
+  assert.ok(out.yMax - out.yMin > start.yMax - start.yMin);
+  assert.ok(out.yMin >= 0);
+
+  // Extreme zoom-in hits minSpan (> 0) without collapsing to zero
+  const maxIn = scaleYDomain(start, -5000, opts);
+  const minExpected = Math.max(((0.9799 + 0.9870) / 2) * 0.00005, 1e-6);
+  assert.ok(Math.abs((maxIn.yMax - maxIn.yMin) - minExpected) < 1e-9);
+
+  // Extreme zoom-out hits maxSpan and keeps yMin >= 0
+  const maxOut = scaleYDomain(start, 5000, opts);
+  const maxExpected = Math.max((start.yMax - start.yMin) * 20, ((0.9799 + 0.9870) / 2) * 2, 0.05);
+  assert.ok(Math.abs((maxOut.yMax - maxOut.yMin) - maxExpected) < 1e-9);
+  assert.ok(maxOut.yMin >= 0);
+
+  // Zoom-out from near zero clamps yMin to 0 instead of going negative
+  const nearZeroOut = scaleYDomain(
+    { yMin: 0.1, yMax: 0.3 },
+    400,
+    { dataMin: 0.15, dataMax: 0.25, autoSpan: 0.2 }
+  );
+  assert.equal(nearZeroOut.yMin, 0);
+});
+
+test("panYDomain shifts domain cleanly, preserves span, and clamps yMin >= 0", () => {
+  const start = { yMin: 0.9800, yMax: 0.9900 };
+  const span = start.yMax - start.yMin;
+
+  // Dragging down (deltaY > 0) shifts viewport upward to show higher prices
+  const up = panYDomain(start, 92, 184);
+  assert.ok(Math.abs((up.yMax - up.yMin) - span) < 1e-12);
+  assert.ok(Math.abs(up.yMin - 0.985) < 1e-9);
+
+  // Dragging up (deltaY < 0) shifts viewport downward
+  const down = panYDomain(start, -92, 184);
+  assert.ok(Math.abs((down.yMax - down.yMin) - span) < 1e-12);
+  assert.ok(Math.abs(down.yMin - 0.975) < 1e-9);
+
+  // Clamps at 0 when allowNegative is false
+  const clamped = panYDomain({ yMin: 0.002, yMax: 0.012 }, -500, 184);
+  assert.equal(clamped.yMin, 0);
+  assert.ok(Math.abs(clamped.yMax - 0.01) < 1e-12);
+});
+
+test("formatYAxisTick adapts decimal precision as vertical step shrinks", () => {
+  assert.equal(formatYAxisTick(0.985, 0.005), "0.9850");
+  assert.equal(formatYAxisTick(0.98512, 0.0001), "0.98512");
+  assert.equal(formatYAxisTick(0.985123, 0.00001), "0.985123");
+  assert.equal(formatYAxisTick(2540.5, 10), "2,540.50");
+  assert.equal(formatYAxisTick(2540.512, 0.01), "2,540.512");
+  assert.equal(formatYAxisTick(NaN, 0.001), "—");
+});
+
+test("index.html and styles.css expose Auto reset button and draggable Y-axis hit styles", () => {
+  const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "public", "styles.css"), "utf8");
+
+  assert.match(html, /id="priceYResetBtn"/);
+  assert.match(css, /\.price-yaxis-hit\s*\{[^}]*cursor:\s*ns-resize;/s);
+  assert.match(css, /\.price-yaxis-hit\s*\{[^}]*touch-action:\s*none;/s);
 });
