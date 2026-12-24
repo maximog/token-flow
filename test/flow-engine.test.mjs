@@ -324,3 +324,93 @@ test("extractExecutionPrice computes exact pool price, ignores split-route trade
   assert.equal(lpRes.kind, "lp");
   assert.equal(lpRes.label, "Depósito LP");
 });
+
+test("extractExecutionPrice handles frxUSD pools, split-route trader fallback denominator, and Uniswap v4 LP withdrawals", () => {
+  const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const V4_MANAGER = "0x000000000004444c5dc75cb358380d2e3de08a90";
+  const V4_MODIFY_LIQ = "0xf208f4912782fd25c7f114ca3723a2d5dd6f3bcc3ac8db5af63baa85f711d5ec";
+  const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+  const FRXUSD = "0xcacd6fd266af91b8aed52accc382b4e165586e29";
+  const USD3 = "0x056b269eb1f75477a8666ae8c7fe01b64dd55ecc";
+  const UNI_FRX_USD3 = "0xe11716e7e1bf7a9cbc56f485adf01f1e79409eed";
+  const CURVE_USD3_FRX = "0x7ba89bc658c07569cfa6d7947adaa80181a24568";
+  const ROUTER = "0x8f10b40000000000000000000000000000000001";
+  const pad = (addr) => "0x" + addr.slice(2).toLowerCase().padStart(64, "0");
+  const hexVal = (amt, dec) => {
+    const v = BigInt(Math.round(amt * 1e6)) * 10n ** BigInt(dec - 6);
+    return "0x" + v.toString(16);
+  };
+  const mkLog = (token, from, to, amt, dec) => ({
+    address: token,
+    topics: [TRANSFER_TOPIC, pad(from), pad(to)],
+    data: hexVal(amt, dec),
+  });
+
+  // 1. Real USD3 split-route buy across Uniswap (frxUSD/USD3) + Curve (USD3/frxUSD)
+  // Previously produced bogus 1.6988 USDC because frxUSD wasn't in QUOTE_TOKENS.
+  const splitBuyFlow = {
+    action: "dex_buy",
+    from: UNI_FRX_USD3,
+    to: WALLET_A,
+    fromBucket: "dex_uni",
+    toBucket: "wallets",
+    amount: 29_432,
+  };
+  const splitBuyLogs = [
+    mkLog(USDC, WALLET_A, ROUTER, 49_999.3, 6),
+    mkLog(FRXUSD, ROUTER, UNI_FRX_USD3, 35_037.92, 18),
+    mkLog(USD3, UNI_FRX_USD3, ROUTER, 29_432, 6),
+    mkLog(FRXUSD, ROUTER, CURVE_USD3_FRX, 14_961.38, 18),
+    mkLog(USD3, CURVE_USD3_FRX, ROUTER, 12_568, 6),
+    mkLog(USD3, ROUTER, WALLET_A, 42_000, 6),
+  ];
+  const res1 = extractExecutionPrice(splitBuyFlow, splitBuyLogs, {
+    tokenAddress: USD3,
+    tokenDecimals: 6,
+  });
+  assert.equal(res1.kind, "swap");
+  assert.equal(res1.quoteSymbol, "frxUSD");
+  assert.ok(Math.abs(res1.price - 1.1905) < 0.002);
+
+  // 2. Split-route fallback with NO pool match: uses trader's total target delta (42,000), not single leg (29,432)
+  const noPoolFlow = {
+    action: "dex_buy",
+    from: ROUTER,
+    to: WALLET_A,
+    fromBucket: "wallets",
+    toBucket: "wallets",
+    amount: 29_432,
+  };
+  const noPoolLogs = [
+    mkLog(USDC, WALLET_A, ROUTER, 49_999.3, 6),
+    mkLog(USD3, ROUTER, WALLET_A, 42_000, 6),
+  ];
+  const res2 = extractExecutionPrice(noPoolFlow, noPoolLogs, {
+    tokenAddress: USD3,
+    tokenDecimals: 6,
+  });
+  assert.equal(res2.kind, "swap");
+  assert.equal(res2.quoteSymbol, "USDC");
+  assert.ok(Math.abs(res2.price - 49_999.3 / 42_000) < 0.001);
+
+  // 3. Uniswap v4 ModifyLiquidity without Swap is classified as LP withdrawal
+  const v4Flow = {
+    action: "dex_buy",
+    from: V4_MANAGER,
+    to: WALLET_A,
+    fromBucket: "dex_uni",
+    toBucket: "wallets",
+    amount: 42_774.58,
+  };
+  const v4Logs = [
+    { address: V4_MANAGER, topics: [V4_MODIFY_LIQ], data: "0x" },
+    mkLog(USD3, V4_MANAGER, WALLET_A, 42_774.58, 6),
+    mkLog(USDC, V4_MANAGER, WALLET_A, 19.99, 6),
+  ];
+  const res3 = extractExecutionPrice(v4Flow, v4Logs, {
+    tokenAddress: USD3,
+    tokenDecimals: 6,
+  });
+  assert.equal(res3.kind, "lp");
+  assert.equal(res3.label, "Retiro LP");
+});

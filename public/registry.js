@@ -31,6 +31,10 @@ export const QUOTE_TOKENS = {
   "0x6c3ea9036406852006290770bedfcaba0e23a0e8": { symbol: "PYUSD", decimals: 6, isUsdPeg: true },
   "0x40d16fc0246ad3160ccc09b8d0d3a2cd28ae6c2f": { symbol: "GHO", decimals: 18, isUsdPeg: true },
   "0x8292bb45bf1ee4d140127049757c2e0ff06317ed": { symbol: "RLUSD", decimals: 6, isUsdPeg: true },
+  "0xcacd6fd266af91b8aed52accc382b4e165586e29": { symbol: "frxUSD", decimals: 18, isUsdPeg: true },
+  "0x853d955acef822db058eb8505911ed77f175b99e": { symbol: "FRAX", decimals: 18, isUsdPeg: true },
+  "0x5f98805a4e8be255a32880fdec7f6728c6568ba0": { symbol: "LUSD", decimals: 18, isUsdPeg: true },
+  "0x865377367054516e17014ccded1e7d814edc9ce4": { symbol: "DOLA", decimals: 18, isUsdPeg: true },
   "0x98a878b1cd98131b271883b390f68d2c90674665": { symbol: "apxUSD", decimals: 18, isUsdPeg: false },
   "0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a": { symbol: "apyUSD", decimals: 18, isUsdPeg: false },
 };
