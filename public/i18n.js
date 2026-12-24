@@ -320,6 +320,7 @@ export const STRINGS = {
     modalSubmit: "Load token",
     modalVerifying: "Verifying…",
     modalErrorDefault: "Could not read the ERC-20 token",
+    customTokenPrefix: "Custom ERC-20",
 
     relSec: "{n}s ago",
     relMin: "{n}m ago",
@@ -528,6 +529,7 @@ export const STRINGS = {
     modalSubmit: "Cargar token",
     modalVerifying: "Verificando…",
     modalErrorDefault: "No se pudo leer el token ERC-20",
+    customTokenPrefix: "ERC-20 personalizado",
 
     relSec: "hace {n}s",
     relMin: "hace {n}m",
@@ -548,10 +550,20 @@ export function t(key, vars = null, lang = DEFAULT_LANG) {
   return str;
 }
 
+export function isCustomToken(token) {
+  if (!token) return false;
+  if (token.isCustom) return true;
+  const sub = String(token.subtitle || "");
+  return sub.startsWith("ERC-20 personalizado") || sub.startsWith("Custom ERC-20");
+}
+
 export function getTokenSubtitle(token, lang = DEFAULT_LANG) {
   const l = normalizeLang(lang);
   const known = token?.id ? TOKEN_SUBTITLES[token.id] : null;
   if (known) return known[l] || known.en;
+  if (isCustomToken(token) && token?.address) {
+    return `${t("customTokenPrefix", null, l)} (${String(token.address).toLowerCase()})`;
+  }
   return token?.subtitle || t("defaultSubtitle", null, l);
 }
 

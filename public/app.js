@@ -56,6 +56,7 @@ import {
   saveLang,
   normalizeLang,
   t,
+  isCustomToken,
   getTokenSubtitle,
   getBucketLabels,
   translateEntityKind,
@@ -173,6 +174,20 @@ let lastStatusKey = null;
 let lastStatusVars = null;
 let lastStatusKind = "ok";
 
+function renderTokenSubtitle(token) {
+  const el = $("tokenSubtitle");
+  if (!el) return;
+  if (isCustomToken(token) && token?.address) {
+    const addr = String(token.address).toLowerCase();
+    const href = `${CHAIN.explorer}/token/${addr}`;
+    el.innerHTML =
+      `${escapeHtml(tr("customTokenPrefix"))} · ` +
+      `<a class="inline-link token-addr-link" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(addr)} ↗</a>`;
+    return;
+  }
+  el.textContent = getTokenSubtitle(token, state.lang);
+}
+
 function applyStaticI18n() {
   const lang = state.lang;
   document.documentElement.lang = lang;
@@ -209,7 +224,7 @@ function applyStaticI18n() {
   }
 
   const token = currentToken();
-  $("tokenSubtitle").textContent = getTokenSubtitle(token, lang);
+  renderTokenSubtitle(token);
   $("holderDeltaCol").textContent = t("colChange", { window: windowLabel(state.hours) }, lang);
 
   const blockEl = $("blockBadge");
@@ -886,7 +901,7 @@ async function loadAndRender({ forceRefresh = false } = {}) {
   const mySeq = ++loadSeq;
   const token = currentToken();
   syncHash();
-  $("tokenSubtitle").textContent = getTokenSubtitle(token, state.lang);
+  renderTokenSubtitle(token);
   $("flowTokenLabel").textContent = token.symbol;
   $("tokenExplorerLink").href = `${CHAIN.explorer}/token/${token.address}`;
   $("holderDeltaCol").textContent = tr("colChange", { window: windowLabel(state.hours) });

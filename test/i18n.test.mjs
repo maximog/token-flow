@@ -82,6 +82,21 @@ test("dynamic helpers translate token subtitles, bucket labels, entity kinds, ac
   assert.match(getTokenSubtitle({ id: "apyUSD" }, "en"), /ERC-4626 Vault/);
   assert.match(getTokenSubtitle({ id: "apyUSD" }, "es"), /Vault ERC-4626/);
 
+  const legacyCustom = {
+    id: "0x056b000000000000000000000000000000005ecc",
+    address: "0x056b000000000000000000000000000000005ecc",
+    subtitle: "ERC-20 personalizado (0x056b…5ecc)",
+    isCustom: true,
+  };
+  assert.equal(
+    getTokenSubtitle(legacyCustom, "en"),
+    "Custom ERC-20 (0x056b000000000000000000000000000000005ecc)"
+  );
+  assert.equal(
+    getTokenSubtitle(legacyCustom, "es"),
+    "ERC-20 personalizado (0x056b000000000000000000000000000000005ecc)"
+  );
+
   assert.equal(getBucketLabels("dex_other", null, "en").label, "Other DEX / CoW");
   assert.equal(getBucketLabels("dex_other", null, "es").label, "Otros DEX / CoW");
 
