@@ -1260,6 +1260,7 @@ async function enrichVisibleDexPrices(slice, snap) {
     }
     const parsed = extractExecutionPrice(f, logs, {
       tokenAddress: token.address,
+      tokenDecimals: token.decimals,
       referencePrice: refPrice,
     });
     execPriceByFlowId.set(f.id, parsed);

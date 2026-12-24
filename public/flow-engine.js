@@ -5,6 +5,11 @@ import { BUCKETS, QUOTE_TOKENS, resolveEntity } from "./registry.js";
 import { ZERO_ADDRESS } from "./format.js";
 
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const UNISWAP_V4_POOL_MANAGER = "0x000000000004444c5dc75cb358380d2e3de08a90";
+const UNISWAP_V4_MODIFY_LIQUIDITY_TOPIC =
+  "0xf208f4912782fd25c7f114ca3723a2d5dd6f3bcc3ac8db5af63baa85f711d5ec";
+const UNISWAP_V4_SWAP_TOPIC =
+  "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f";
 
 const DUST_EPSILON = 1e-6;
 
@@ -803,7 +808,7 @@ function hexAmount(hex, decimals) {
 export function extractExecutionPrice(
   flow,
   receiptLogs,
-  { tokenAddress = "", referencePrice = null } = {}
+  { tokenAddress = "", tokenDecimals = 18, referencePrice = null } = {}
 ) {
   if (!flow || !Array.isArray(receiptLogs) || !flow.amount || flow.amount <= DUST_EPSILON) {
     return null;
@@ -818,19 +823,39 @@ export function extractExecutionPrice(
   const poolAddr = hasPoolEndpoint ? (isBuy ? flow.from : flow.to).toLowerCase() : null;
   const traderAddr = (isBuy ? flow.to : flow.from).toLowerCase();
 
-  // Compute net quote-token deltas for both poolAddr and traderAddr
+  // Compute net quote-token deltas for both poolAddr and traderAddr, plus trader's total target-token delta
+  // (needed to prevent split-route aggregator distortions when falling back to traderDeltas).
   const poolDeltas = new Map();
   const traderDeltas = new Map();
+  let traderTargetDelta = 0;
+  let hasV4ModifyLiquidity = false;
+  let hasV4Swap = false;
+  let lpHintQuote = null;
 
   for (const log of receiptLogs) {
-    if (!log || log.topics?.[0] !== TRANSFER_TOPIC || (log.topics?.length || 0) < 3) continue;
-    const logToken = String(log.address || "").toLowerCase();
-    if (logToken === targetAddr) continue;
-    const quote = QUOTE_TOKENS[logToken];
-    if (!quote) continue;
+    const topic0 = log?.topics?.[0];
+    const logToken = String(log?.address || "").toLowerCase();
+    if (logToken === UNISWAP_V4_POOL_MANAGER) {
+      if (topic0 === UNISWAP_V4_MODIFY_LIQUIDITY_TOPIC) hasV4ModifyLiquidity = true;
+      else if (topic0 === UNISWAP_V4_SWAP_TOPIC) hasV4Swap = true;
+    }
+    if (!log || topic0 !== TRANSFER_TOPIC || (log.topics?.length || 0) < 3) continue;
 
     const from = "0x" + log.topics[1].slice(26).toLowerCase();
     const to = "0x" + log.topics[2].slice(26).toLowerCase();
+
+    if (logToken === targetAddr) {
+      const targetAmt = hexAmount(log.data, tokenDecimals);
+      if (targetAmt > DUST_EPSILON) {
+        if (from === traderAddr) traderTargetDelta -= targetAmt;
+        if (to === traderAddr) traderTargetDelta += targetAmt;
+      }
+      continue;
+    }
+
+    const quote = QUOTE_TOKENS[logToken];
+    if (!quote) continue;
+
     const amt = hexAmount(log.data, quote.decimals);
     if (amt <= DUST_EPSILON) continue;
 
@@ -840,16 +865,30 @@ export function extractExecutionPrice(
     }
     if (from === traderAddr) traderDeltas.set(logToken, (traderDeltas.get(logToken) || 0) - amt);
     if (to === traderAddr) traderDeltas.set(logToken, (traderDeltas.get(logToken) || 0) + amt);
+    if (!lpHintQuote || amt > lpHintQuote.quoteAmount) {
+      lpHintQuote = { quoteSymbol: quote.symbol, quoteAmount: amt };
+    }
   }
 
-  const pickBest = (deltaMap, expectedSign) => {
+  // Uniswap v4 ModifyLiquidity without Swap is an LP deposit/withdrawal (often single-sided).
+  if (poolAddr === UNISWAP_V4_POOL_MANAGER && hasV4ModifyLiquidity && !hasV4Swap) {
+    return {
+      kind: "lp",
+      label: isBuy ? "Retiro LP" : "Depósito LP",
+      quoteSymbol: lpHintQuote?.quoteSymbol || "LP",
+      quoteAmount: lpHintQuote?.quoteAmount || 0,
+    };
+  }
+
+  const pickBest = (deltaMap, expectedSign, baseAmount = flow.amount) => {
     let best = null;
+    if (!baseAmount || baseAmount <= DUST_EPSILON) return null;
     for (const [qAddr, delta] of deltaMap.entries()) {
       if (Math.abs(delta) <= DUST_EPSILON) continue;
       if (Math.sign(delta) !== expectedSign) continue;
       const quote = QUOTE_TOKENS[qAddr];
       const absQuote = Math.abs(delta);
-      const price = absQuote / flow.amount;
+      const price = absQuote / baseAmount;
       // Sanity bounds: avoid misattributed unrelated contract transfers
       if (price < 0.05 || price > 25) continue;
       if (!best || absQuote > best.quoteAmount) {
@@ -871,11 +910,11 @@ export function extractExecutionPrice(
     // Buy: pool sent target token (-), so pool must receive quote token (+)
     // Sell: pool received target token (+), so pool must send quote token (-)
     const expectedPoolSign = isBuy ? 1 : -1;
-    match = pickBest(poolDeltas, expectedPoolSign);
+    match = pickBest(poolDeltas, expectedPoolSign, flow.amount);
 
     // Detect LP deposit/withdrawal: pool received/sent BOTH tokens in the same direction
     if (!match) {
-      const sameSign = pickBest(poolDeltas, -expectedPoolSign);
+      const sameSign = pickBest(poolDeltas, -expectedPoolSign, flow.amount);
       if (sameSign) {
         return {
           kind: "lp",
@@ -887,12 +926,19 @@ export function extractExecutionPrice(
     }
   }
 
-  // 2. Fallback to trader-side net delta (handles CoW P2P & multi-hop settlements without a direct pool)
+  // 2. Fallback to trader-side net delta (handles CoW P2P & multi-hop settlements without a direct pool).
+  // Use the trader's total net target-token delta as denominator when it differs from flow.amount
+  // (split routes across multiple pools) so we report the true weighted-average execution price
+  // instead of dividing total quote spent/received by a single pool leg.
   if (!match) {
-    // Buy: trader received target token (+), so trader must send quote token (-)
-    // Sell: trader sent target token (-), so trader must receive quote token (+)
     const expectedTraderSign = isBuy ? -1 : 1;
-    match = pickBest(traderDeltas, expectedTraderSign);
+    const expectedTargetSign = isBuy ? 1 : -1;
+    const useTraderTarget =
+      Math.sign(traderTargetDelta) === expectedTargetSign &&
+      Math.abs(traderTargetDelta) > DUST_EPSILON &&
+      Math.abs(Math.abs(traderTargetDelta) - flow.amount) / flow.amount > 0.01;
+    const baseAmount = useTraderTarget ? Math.abs(traderTargetDelta) : flow.amount;
+    match = pickBest(traderDeltas, expectedTraderSign, baseAmount);
   }
 
   if (!match) return null;
