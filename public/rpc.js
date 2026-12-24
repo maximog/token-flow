@@ -176,7 +176,7 @@ export async function fetchCustomTokenMeta(address) {
     id: addr,
     symbol,
     name,
-    subtitle: `ERC-20 personalizado (${addr.slice(0, 6)}…${addr.slice(-4)})`,
+    subtitle: `Custom ERC-20 (${addr})`,
     address: addr,
     decimals: Number.isFinite(decimals) && decimals <= 36 ? decimals : 18,
     priceMode: "dexscreener",
