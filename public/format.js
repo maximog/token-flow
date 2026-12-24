@@ -121,9 +121,15 @@ export function formatPriceAxisLabelArg(unixSec, rangeId) {
   return `${fmtDayHour.format(d)}h`;
 }
 
-export function formatRelativeTime(unixSec, nowSec = Math.floor(Date.now() / 1000)) {
+export function formatRelativeTime(unixSec, nowSec = Math.floor(Date.now() / 1000), lang = "es") {
   if (!Number.isFinite(unixSec)) return "—";
   const diff = Math.max(0, nowSec - unixSec);
+  if (lang === "en") {
+    if (diff < 60) return `${diff}s ago`;
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
+  }
   if (diff < 60) return `hace ${diff}s`;
   if (diff < 3600) return `hace ${Math.floor(diff / 60)}m`;
   if (diff < 86400) return `hace ${Math.floor(diff / 3600)}h`;

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TokenFlow · Flujos DeFi y Posiciones On-Chain</title>
+  <title>TokenFlow · DeFi Flows &amp; On-Chain Positions</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -13,17 +13,17 @@
         <div class="brand-mark" aria-hidden="true">⇄</div>
         <div>
           <h1>TokenFlow <span class="brand-tag">DeFi</span></h1>
-          <p class="brand-sub" id="tokenSubtitle">Flujos on-chain y distribución actual del supply en Ethereum</p>
+          <p class="brand-sub" id="tokenSubtitle">On-chain flows and live supply distribution on Ethereum</p>
         </div>
       </div>
 
       <div class="controls-bar">
-        <div class="token-switcher" id="tokenSwitcher" role="tablist" aria-label="Seleccionar token">
+        <div class="token-switcher" id="tokenSwitcher" role="tablist" aria-label="Select token" data-i18n-aria="selectTokenAria">
           <!-- populated by app.js -->
         </div>
 
-        <div class="control-group" aria-label="Ventana de tiempo">
-          <span class="control-label">Ventana</span>
+        <div class="control-group" aria-label="Time window" data-i18n-aria="windowAria">
+          <span class="control-label" data-i18n="windowLabel">Window</span>
           <div class="pill-group" id="windowGroup">
             <button type="button" class="pill" data-hours="6">6h</button>
             <button type="button" class="pill is-active" data-hours="24">24h</button>
@@ -32,10 +32,10 @@
           </div>
         </div>
 
-        <div class="control-group" aria-label="Monto mínimo">
-          <span class="control-label">Mínimo</span>
+        <div class="control-group" aria-label="Minimum amount" data-i18n-aria="minAria">
+          <span class="control-label" data-i18n="minLabel">Min</span>
           <div class="pill-group" id="minUsdGroup">
-            <button type="button" class="pill" data-min="0">Todo</button>
+            <button type="button" class="pill" data-min="0" data-i18n="minAll">All</button>
             <button type="button" class="pill is-active" data-min="10000">$10k</button>
             <button type="button" class="pill" data-min="50000">$50k</button>
             <button type="button" class="pill" data-min="100000">$100k</button>
@@ -44,19 +44,24 @@
         </div>
 
         <div class="refresh-controls">
+          <div class="pill-group lang-switcher" id="langGroup" role="group" aria-label="Language" data-i18n-aria="langAria">
+            <button type="button" class="pill is-active" data-lang="en" aria-pressed="true">EN</button>
+            <button type="button" class="pill" data-lang="es" aria-pressed="false">ES</button>
+          </div>
+
           <button
             type="button"
             class="btn-auto-refresh is-active"
             id="autoRefreshBtn"
             aria-pressed="true"
-            title="Auto-actualización cada 5 min activa (se pausa en segundo plano). Clic para desactivar."
+            title="Auto-refresh every 5 min active (pauses in background). Click to disable."
           >
             <span class="auto-dot" aria-hidden="true"></span>
             <span id="autoRefreshLabel">Auto 5:00</span>
           </button>
 
-          <button type="button" class="btn-refresh" id="refreshBtn" title="Actualizar datos on-chain">
-            <span class="refresh-icon">↻</span> Actualizar
+          <button type="button" class="btn-refresh" id="refreshBtn" title="Refresh on-chain data" data-i18n-title="refreshTitle">
+            <span class="refresh-icon">↻</span> <span data-i18n="refreshBtn">Refresh</span>
           </button>
         </div>
       </div>
@@ -65,11 +70,11 @@
     <div class="status-strip" id="statusStrip">
       <div class="status-left">
         <span class="status-dot" id="statusDot"></span>
-        <span id="statusText">Cargando datos on-chain…</span>
+        <span id="statusText">Loading on-chain data…</span>
       </div>
       <div class="status-right">
-        <button type="button" class="mono-chip link-chip btn-reset-order" id="resetOrderBtn" hidden title="Volver al orden predeterminado de secciones">↺ Restablecer orden</button>
-        <span id="blockBadge" class="mono-chip">Bloque —</span>
+        <button type="button" class="mono-chip link-chip btn-reset-order" id="resetOrderBtn" hidden title="Restore default section order" data-i18n="resetOrderBtn" data-i18n-title="resetOrderTitle">↺ Reset order</button>
+        <span id="blockBadge" class="mono-chip">Block —</span>
         <span id="updatedBadge" class="mono-chip">—</span>
         <a id="tokenExplorerLink" class="mono-chip link-chip" href="https://etherscan.io" target="_blank" rel="noopener">Etherscan ↗</a>
       </div>
@@ -78,10 +83,10 @@
     <div class="error-banner" id="errorBanner" hidden></div>
 
     <!-- Row 1: Executive KPIs -->
-    <section class="kpi-grid" aria-label="Resumen rápido">
+    <section class="kpi-grid" aria-label="Quick summary" data-i18n-aria="kpiSummaryAria">
       <article class="kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">Supply Total</span>
+          <span class="kpi-label" data-i18n="kpiTotalSupply">Total Supply</span>
           <span class="kpi-sub" id="kpiPriceMeta">—</span>
         </div>
         <div class="kpi-value" id="kpiSupplyUsd">—</div>
@@ -90,7 +95,7 @@
 
       <article class="kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">Presión DEX Neta</span>
+          <span class="kpi-label" data-i18n="kpiDexNet">Net DEX Pressure</span>
           <span class="kpi-sub" id="kpiDexWindow">24h</span>
         </div>
         <div class="kpi-value" id="kpiDexNet">—</div>
@@ -99,7 +104,7 @@
 
       <article class="kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">En Protocolos DeFi</span>
+          <span class="kpi-label" data-i18n="kpiInDefi">In DeFi Protocols</span>
           <span class="kpi-sub" id="kpiDefiShare">—</span>
         </div>
         <div class="kpi-value" id="kpiDefiUsd">—</div>
@@ -108,7 +113,7 @@
 
       <article class="kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">Movimientos Grandes</span>
+          <span class="kpi-label" data-i18n="kpiLargeMoves">Large Moves</span>
           <span class="kpi-sub" id="kpiThresholdLabel">≥ $10k</span>
         </div>
         <div class="kpi-value" id="kpiVolUsd">—</div>
@@ -135,8 +140,10 @@
             type="button"
             class="section-drag-handle"
             data-section-drag="price"
-            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
-            aria-label="Reordenar sección Precio DEX"
+            title="Drag to reorder section (or use ↑ / ↓)"
+            data-i18n-title="dragReorderTitle"
+            aria-label="Reorder DEX Price section"
+            data-i18n-aria="reorderPriceAria"
           >
             <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
               <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
@@ -150,31 +157,31 @@
           <span class="section-chevron price-chevron" id="priceChevron" aria-hidden="true">▸</span>
           <div class="section-title-block price-title-block">
             <div class="section-title-row price-title-row">
-              <h2>Precio DEX <span class="h2-token" id="pricePairLabel">apyUSD / USDC</span></h2>
+              <h2><span data-i18n="priceTitle">DEX Price</span> <span class="h2-token" id="pricePairLabel">apyUSD / USDC</span></h2>
               <span class="price-spot-pill" id="priceSpotBadge">—</span>
               <span class="price-change-pill" id="priceChangeBadge" hidden>—</span>
             </div>
-            <p class="panel-sub" id="priceSubtitle">Historial en DEX (intervalo independiente de la ventana superior)</p>
+            <p class="panel-sub" id="priceSubtitle" data-i18n="priceSubtitle">DEX history (interval independent of the top window)</p>
           </div>
         </div>
         <div class="section-head-right price-head-right">
-          <span class="section-toggle-hint price-toggle-hint" id="priceToggleHint">Expandir</span>
+          <span class="section-toggle-hint price-toggle-hint" id="priceToggleHint">Expand</span>
         </div>
       </div>
 
       <div class="section-body price-chart-body" id="priceChartBody" hidden>
         <div class="price-toolbar">
           <div class="price-toolbar-left">
-            <div class="control-group" id="priceQuoteWrap" aria-label="Cotización de apyUSD" hidden>
-              <span class="control-label">Cotización</span>
+            <div class="control-group" id="priceQuoteWrap" aria-label="apyUSD quote currency" data-i18n-aria="priceQuoteAria" hidden>
+              <span class="control-label" data-i18n="priceQuoteLabel">Quote</span>
               <div class="pill-group" id="priceQuoteGroup">
                 <button type="button" class="pill is-active" data-quote="USDC">vs USDC</button>
                 <button type="button" class="pill" data-quote="apxUSD">vs apxUSD</button>
               </div>
             </div>
 
-            <div class="control-group" aria-label="Intervalo del gráfico de precio">
-              <span class="control-label">Intervalo</span>
+            <div class="control-group" aria-label="Price chart interval" data-i18n-aria="priceIntervalAria">
+              <span class="control-label" data-i18n="priceIntervalLabel">Interval</span>
               <div class="pill-group" id="priceRangeGroup">
                 <button type="button" class="pill" data-range="6h">6h</button>
                 <button type="button" class="pill" data-range="24h">24h</button>
@@ -192,10 +199,12 @@
               class="price-auto-btn"
               id="priceYResetBtn"
               hidden
-              title="Restablecer escala vertical automática (o doble clic en el eje Y)"
+              title="Reset automatic vertical scale (or double-click Y-axis)"
+              data-i18n-title="priceAutoResetTitle"
+              data-i18n="priceAutoResetBtn"
             >↺ Auto</button>
-            <span class="price-stat"><span>Mín</span><strong id="priceStatLow">—</strong></span>
-            <span class="price-stat"><span>Máx</span><strong id="priceStatHigh">—</strong></span>
+            <span class="price-stat"><span data-i18n="priceLow">Low</span><strong id="priceStatLow">—</strong></span>
+            <span class="price-stat"><span data-i18n="priceHigh">High</span><strong id="priceStatHigh">—</strong></span>
             <span class="price-stat" id="priceStatRefWrap" hidden><span id="priceStatRefLabel">Ref</span><strong id="priceStatRefVal">—</strong></span>
             <a class="mono-chip link-chip" id="priceSourceChip" href="https://etherscan.io" target="_blank" rel="noopener">Curve DEX</a>
           </div>
@@ -225,8 +234,10 @@
             type="button"
             class="section-drag-handle"
             data-section-drag="supply"
-            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
-            aria-label="Reordenar sección ¿Dónde están los tokens hoy?"
+            title="Drag to reorder section (or use ↑ / ↓)"
+            data-i18n-title="dragReorderTitle"
+            aria-label="Reorder Where are the tokens today section"
+            data-i18n-aria="reorderSupplyAria"
           >
             <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
               <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
@@ -240,26 +251,26 @@
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
-              <h2>¿Dónde están los tokens hoy?</h2>
+              <h2 data-i18n="supplyTitle">Where are the tokens today?</h2>
               <span class="section-pill" id="supplySummaryBadge" hidden>—</span>
               <span class="section-pill is-subtle" id="supplyTopBadge" hidden>—</span>
             </div>
-            <p class="panel-sub">Distribución en vivo del supply total + cambio neto en la ventana seleccionada.</p>
+            <p class="panel-sub" data-i18n="supplySubtitle">Live total supply distribution + net change in the selected window.</p>
           </div>
         </div>
         <div class="section-head-right">
-          <span class="section-toggle-hint" id="supplyToggleHint">Minimizar</span>
+          <span class="section-toggle-hint" id="supplyToggleHint">Collapse</span>
         </div>
       </div>
 
       <div class="section-body" id="supplySectionBody">
         <div class="section-toolbar">
-          <span class="toolbar-hint">Clic en un protocolo para filtrar flujos y tabla</span>
-          <button type="button" class="btn-ghost" id="jumpHoldersBtn">Ver Top Posiciones ↓</button>
+          <span class="toolbar-hint" data-i18n="supplyToolbarHint">Click a protocol to filter flows and table</span>
+          <button type="button" class="btn-ghost" id="jumpHoldersBtn" data-i18n="supplyJumpHolders">View Top Positions ↓</button>
         </div>
 
         <div class="supply-bar-wrap">
-          <div class="supply-bar" id="supplyBar" role="img" aria-label="Distribución proporcional del supply"></div>
+          <div class="supply-bar" id="supplyBar" role="img" aria-label="Proportional supply distribution" data-i18n-aria="supplyBarAria"></div>
           <div class="floating-tip" id="supplyTooltip"></div>
         </div>
 
@@ -284,8 +295,10 @@
             type="button"
             class="section-drag-handle"
             data-section-drag="flow"
-            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
-            aria-label="Reordenar sección Flujo DeFi"
+            title="Drag to reorder section (or use ↑ / ↓)"
+            data-i18n-title="dragReorderTitle"
+            aria-label="Reorder DeFi Flow section"
+            data-i18n-aria="reorderFlowAria"
           >
             <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
               <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
@@ -299,15 +312,15 @@
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
-              <h2>Flujo DeFi <span class="h2-token" id="flowTokenLabel">apyUSD</span></h2>
+              <h2><span data-i18n="flowTitle">DeFi Flow</span> <span class="h2-token" id="flowTokenLabel">apyUSD</span></h2>
               <span class="section-pill" id="flowSummaryBadge" hidden>—</span>
-              <span class="section-pill is-accent" id="flowFilterBadge" hidden>Filtro activo</span>
+              <span class="section-pill is-accent" id="flowFilterBadge" hidden data-i18n="flowFilterActive">Filter active</span>
             </div>
-            <p class="panel-sub">Routers y flash loans colapsados automáticamente en acciones limpias (Compras/Ventas DEX, Morpho, Pendle, Stake/Unlock, Bridge).</p>
+            <p class="panel-sub" data-i18n="flowSubtitle">Routers and flash loans automatically collapsed into clean actions (DEX Buys/Sells, Morpho, Pendle, Stake/Unlock, Bridge).</p>
           </div>
         </div>
         <div class="section-head-right">
-          <span class="section-toggle-hint" id="flowToggleHint">Minimizar</span>
+          <span class="section-toggle-hint" id="flowToggleHint">Collapse</span>
         </div>
       </div>
 
@@ -315,20 +328,20 @@
         <div class="section-toolbar">
           <div class="flow-controls">
             <div class="pill-group" id="flowModeGroup">
-              <button type="button" class="pill is-active" data-mode="net" title="Cancela flujos opuestos para ver la dirección neta">Flujo Neto</button>
-              <button type="button" class="pill" data-mode="gross" title="Muestra volumen bruto de entradas y salidas">Flujo Bruto</button>
+              <button type="button" class="pill is-active" data-mode="net" title="Cancels opposing flows to show net direction" data-i18n="flowModeNet" data-i18n-title="flowModeNetTitle">Net Flow</button>
+              <button type="button" class="pill" data-mode="gross" title="Shows gross inflow and outflow volume" data-i18n="flowModeGross" data-i18n-title="flowModeGrossTitle">Gross Flow</button>
             </div>
 
-            <label class="toggle-chip" title="Ocultar transferencias simples entre wallets para enfocarse solo en protocolos DeFi">
+            <label class="toggle-chip" title="Hide simple wallet-to-wallet transfers to focus on DeFi protocols" data-i18n-title="flowDefiOnlyTitle">
               <input type="checkbox" id="defiOnlyToggle" checked />
-              <span>Solo DeFi</span>
+              <span data-i18n="flowDefiOnly">DeFi Only</span>
             </label>
           </div>
         </div>
 
         <div class="active-filter-bar" id="activeFilterBar" hidden>
-          <span id="activeFilterText">Filtro activo</span>
-          <button type="button" class="btn-clear" id="clearFilterBtn">Limpiar filtro (Esc)</button>
+          <span id="activeFilterText">Filter active</span>
+          <button type="button" class="btn-clear" id="clearFilterBtn" data-i18n="flowClearFilter">Clear filter (Esc)</button>
         </div>
 
         <div class="sankey-stage" id="sankeyStage">
@@ -338,10 +351,10 @@
 
         <div class="timeline-block">
           <div class="timeline-head">
-            <span class="timeline-title">Actividad por hora (ART · UTC-3)</span>
+            <span class="timeline-title" data-i18n="timelineTitle">Hourly activity (ART · UTC-3)</span>
             <span class="timeline-legend">
-              <i class="dot dot-bull"></i> Compras / Depósitos / Stake
-              <i class="dot dot-bear"></i> Ventas / Retiros / Unlock
+              <i class="dot dot-bull"></i> <span data-i18n="timelineLegendBull">Buys / Deposits / Stake</span>
+              <i class="dot dot-bear"></i> <span data-i18n="timelineLegendBear">Sells / Withdrawals / Unlock</span>
             </span>
           </div>
           <div class="timeline-stage">
@@ -369,8 +382,10 @@
             type="button"
             class="section-drag-handle"
             data-section-drag="redemptions"
-            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
-            aria-label="Reordenar sección Redenciones Primarias"
+            title="Drag to reorder section (or use ↑ / ↓)"
+            data-i18n-title="dragReorderTitle"
+            aria-label="Reorder Primary Redemptions section"
+            data-i18n-aria="reorderRedemptionsAria"
           >
             <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
               <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
@@ -384,19 +399,19 @@
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
-              <h2>Redenciones Primarias <span class="h2-token">apxUSD → USDC</span></h2>
+              <h2><span data-i18n="redemptionsTitle">Primary Redemptions</span> <span class="h2-token">apxUSD → USDC</span></h2>
               <span class="section-pill" id="redSummaryBadge" hidden>—</span>
               <span class="section-pill is-subtle" id="redRateBadge" hidden>—</span>
             </div>
             <p class="panel-sub">
-              Emparejamiento on-chain de envíos de <code>apxUSD</code> al Safe operativo
+              <span data-i18n-html="redemptionsSubtitlePrefix">On-chain matching of <code>apxUSD</code> deposits to the operational Safe</span>
               <a id="deskExplorerLink" class="inline-link" href="https://etherscan.io/address/0xe6f8ad24367c1038ad1ce15af72a62408ba33c46" target="_blank" rel="noopener">Apyx Redemption Desk (0xe6f8…3c46) ↗</a>
-              con los pagos de <code>USDC</code> devueltos al mismo redentor.
+              <span data-i18n-html="redemptionsSubtitleSuffix">with the <code>USDC</code> payouts returned to the same redeemer.</span>
             </p>
           </div>
         </div>
         <div class="section-head-right">
-          <span class="section-toggle-hint" id="redemptionsToggleHint">Minimizar</span>
+          <span class="section-toggle-hint" id="redemptionsToggleHint">Collapse</span>
         </div>
       </div>
 
@@ -404,30 +419,30 @@
         <div class="section-toolbar">
           <div class="flow-controls">
             <div class="pill-group" id="redemptionMinGroup">
-              <button type="button" class="pill is-active" data-min-apx="250000" title="Mínimo oficial de redención primaria">≥ 250k apxUSD</button>
-              <button type="button" class="pill" data-min-apx="50000" title="Incluir tramos menores operados por el desk">Todas (≥ 50k)</button>
+              <button type="button" class="pill is-active" data-min-apx="250000" title="Official primary redemption minimum" data-i18n-title="redemptionsMinOfficial">≥ 250k apxUSD</button>
+              <button type="button" class="pill" data-min-apx="50000" title="Include smaller desk tranches" data-i18n-title="redemptionsMinAll" data-i18n="redemptionsAllBtn">All (≥ 50k)</button>
             </div>
           </div>
         </div>
 
         <div class="redemption-kpis">
           <div class="mini-kpi">
-            <span class="mini-kpi-label">Redimido (7d)</span>
+            <span class="mini-kpi-label" data-i18n="redKpi7d">Redeemed (7d)</span>
             <strong class="mini-kpi-val" id="redKpi7d">—</strong>
             <span class="mini-kpi-sub" id="redKpi30d">30d: —</span>
           </div>
           <div class="mini-kpi">
-            <span class="mini-kpi-label">Última tasa efectiva</span>
+            <span class="mini-kpi-label" data-i18n="redKpiRate">Latest effective rate</span>
             <strong class="mini-kpi-val" id="redKpiRate">—</strong>
             <span class="mini-kpi-sub" id="redKpiDiscount">—</span>
           </div>
           <div class="mini-kpi">
-            <span class="mini-kpi-label">En Redemption Desk hoy</span>
+            <span class="mini-kpi-label" data-i18n="redKpiDeskApx">In Redemption Desk today</span>
             <strong class="mini-kpi-val" id="redKpiDeskApx">—</strong>
-            <span class="mini-kpi-sub" id="redKpiDeskUsdc">USDC disponible: —</span>
+            <span class="mini-kpi-sub" id="redKpiDeskUsdc">Available USDC: —</span>
           </div>
           <div class="mini-kpi">
-            <span class="mini-kpi-label">Última quema (Burn)</span>
+            <span class="mini-kpi-label" data-i18n="redKpiBurn">Latest Burn</span>
             <strong class="mini-kpi-val" id="redKpiBurn">—</strong>
             <span class="mini-kpi-sub" id="redKpiBurnSub">—</span>
           </div>
@@ -437,13 +452,13 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Hora (ART)</th>
-                <th>Redentor</th>
-                <th class="num">apxUSD enviados</th>
-                <th class="num">USDC recibidos</th>
-                <th class="num">Tasa efectiva</th>
-                <th class="num">Descuento</th>
-                <th class="num">Demora</th>
+                <th data-i18n="redColTime">Time (ART)</th>
+                <th data-i18n="redColRedeemer">Redeemer</th>
+                <th class="num" data-i18n="redColApx">apxUSD sent</th>
+                <th class="num" data-i18n="redColUsdc">USDC received</th>
+                <th class="num" data-i18n="redColRate">Effective rate</th>
+                <th class="num" data-i18n="redColDiscount">Discount</th>
+                <th class="num" data-i18n="redColLag">Delay</th>
               </tr>
             </thead>
             <tbody id="redemptionsBody"></tbody>
@@ -471,8 +486,10 @@
             type="button"
             class="section-drag-handle"
             data-section-drag="detail"
-            title="Arrastrar para reordenar sección (o usar ↑ / ↓)"
-            aria-label="Reordenar sección Movimientos y Posiciones"
+            title="Drag to reorder section (or use ↑ / ↓)"
+            data-i18n-title="dragReorderTitle"
+            aria-label="Reorder Movements & Positions section"
+            data-i18n-aria="reorderDetailAria"
           >
             <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
               <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
@@ -486,15 +503,15 @@
           <span class="section-chevron" aria-hidden="true">▸</span>
           <div class="section-title-block">
             <div class="section-title-row">
-              <h2>Movimientos y Posiciones</h2>
+              <h2 data-i18n="detailTitle">Movements &amp; Positions</h2>
               <span class="section-pill" id="detailMovesBadge">—</span>
               <span class="section-pill is-subtle" id="detailHoldersBadge">—</span>
             </div>
-            <p class="panel-sub">Movimientos grandes filtrables y ranking de grandes posiciones (top holders).</p>
+            <p class="panel-sub" data-i18n="detailSubtitle">Filterable large movements and top positions ranking (top holders).</p>
           </div>
         </div>
         <div class="section-head-right">
-          <span class="section-toggle-hint" id="detailToggleHint">Minimizar</span>
+          <span class="section-toggle-hint" id="detailToggleHint">Collapse</span>
         </div>
       </div>
 
@@ -502,29 +519,29 @@
         <div class="detail-tabs">
           <div class="tab-bar" role="tablist">
             <button type="button" class="tab-btn is-active" data-tab="moves" role="tab" aria-selected="true">
-              Movimientos Grandes <span class="tab-count" id="movesCount">0</span>
+              <span data-i18n="tabMoves">Large Movements</span> <span class="tab-count" id="movesCount">0</span>
             </button>
             <button type="button" class="tab-btn" data-tab="holders" role="tab" aria-selected="false">
-              Grandes Posiciones (Top Holders) <span class="tab-count" id="holdersCount">0</span>
+              <span data-i18n="tabHolders">Large Positions (Top Holders)</span> <span class="tab-count" id="holdersCount">0</span>
             </button>
           </div>
 
           <div class="detail-tools" id="movesTools">
             <div class="chip-row" id="actionFilterRow">
-              <button type="button" class="chip is-active" data-action="all">Todos</button>
+              <button type="button" class="chip is-active" data-action="all" data-i18n="chipAll">All</button>
               <button type="button" class="chip" data-action="dex">DEX</button>
               <button type="button" class="chip" data-action="morpho">Morpho</button>
               <button type="button" class="chip" data-action="pendle">Pendle</button>
               <button type="button" class="chip" data-action="protocol">Mint / Unlock</button>
               <button type="button" class="chip" data-action="bridge">Bridge</button>
-              <button type="button" class="chip" data-action="transfer">Transfers</button>
+              <button type="button" class="chip" data-action="transfer" data-i18n="chipTransfers">Transfers</button>
             </div>
 
             <div class="search-sort">
-              <input type="search" id="searchInput" class="search-input" placeholder="Filtrar dirección, protocolo o tx…" />
-              <select id="sortSelect" class="sort-select" aria-label="Ordenar movimientos">
-                <option value="time">Más recientes</option>
-                <option value="amount">Mayor monto</option>
+              <input type="search" id="searchInput" class="search-input" placeholder="Filter address, protocol or tx…" data-i18n-placeholder="searchPlaceholder" />
+              <select id="sortSelect" class="sort-select" aria-label="Sort movements" data-i18n-aria="sortAria">
+                <option value="time" data-i18n="sortTime">Newest first</option>
+                <option value="amount" data-i18n="sortAmount">Largest amount</option>
               </select>
             </div>
           </div>
@@ -535,15 +552,15 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Hora (ART)</th>
-                <th>Acción</th>
-                <th>Origen</th>
+                <th data-i18n="colTime">Time (ART)</th>
+                <th data-i18n="colAction">Action</th>
+                <th data-i18n="colFrom">From</th>
                 <th aria-hidden="true"></th>
-                <th>Destino</th>
-                <th class="num">Monto</th>
-                <th class="num" title="Precio efectivo ejecutado en el DEX (leído del receipt on-chain)">Precio efectivo</th>
+                <th data-i18n="colTo">To</th>
+                <th class="num" data-i18n="colAmount">Amount</th>
+                <th class="num" title="Effective DEX execution price (read from on-chain receipt)" data-i18n="colExecPrice" data-i18n-title="colExecPriceTitle">Effective price</th>
                 <th class="num">USD</th>
-                <th class="num">Tx</th>
+                <th class="num" data-i18n="colTx">Tx</th>
               </tr>
             </thead>
             <tbody id="movesBody"></tbody>
@@ -557,12 +574,12 @@
             <thead>
               <tr>
                 <th>#</th>
-                <th>Entidad / Dirección</th>
-                <th>Tipo</th>
-                <th class="num">Balance actual</th>
-                <th class="num">Valor USD</th>
-                <th>% Supply</th>
-                <th class="num" id="holderDeltaCol">Cambio (24h)</th>
+                <th data-i18n="colEntity">Entity / Address</th>
+                <th data-i18n="colType">Type</th>
+                <th class="num" data-i18n="colBalance">Current balance</th>
+                <th class="num" data-i18n="colUsdVal">USD Value</th>
+                <th data-i18n="colSupplyPct">% Supply</th>
+                <th class="num" id="holderDeltaCol">Change (24h)</th>
               </tr>
             </thead>
             <tbody id="holdersBody"></tbody>
@@ -573,7 +590,7 @@
     </div>
 
     <footer class="site-footer">
-      <span>Datos en vivo desde Ethereum Mainnet (RPC público keyless + Blockscout + DexScreener + Curve Prices + Pendle). Solo lectura, sin wallets ni claves.</span>
+      <span data-i18n="footerSource">Live data from Ethereum Mainnet (keyless public RPC + Blockscout + DexScreener + Curve Prices + Pendle). Read-only, no wallets or keys.</span>
       <span id="footerStats"></span>
     </footer>
   </div>
@@ -582,10 +599,10 @@
   <div class="modal-backdrop" id="customModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="customModalTitle">
       <div class="modal-head">
-        <h3 id="customModalTitle">Agregar token ERC-20 (Ethereum)</h3>
-        <button type="button" class="modal-close" id="closeModalBtn" aria-label="Cerrar">✕</button>
+        <h3 id="customModalTitle" data-i18n="modalTitle">Add ERC-20 token (Ethereum)</h3>
+        <button type="button" class="modal-close" id="closeModalBtn" aria-label="Close" data-i18n-aria="modalCloseAria">✕</button>
       </div>
-      <p class="modal-sub">Pegá la dirección del contrato ERC-20 en Ethereum Mainnet para analizar sus flujos DeFi y top holders al instante.</p>
+      <p class="modal-sub" data-i18n="modalSub">Paste the ERC-20 contract address on Ethereum Mainnet to analyze its DeFi flows and top holders instantly.</p>
       <form id="customTokenForm">
         <input
           type="text"
@@ -598,8 +615,8 @@
         />
         <div class="modal-error" id="customModalError" hidden></div>
         <div class="modal-actions">
-          <button type="button" class="btn-ghost" id="cancelModalBtn">Cancelar</button>
-          <button type="submit" class="btn-primary" id="submitCustomBtn">Cargar token</button>
+          <button type="button" class="btn-ghost" id="cancelModalBtn" data-i18n="modalCancel">Cancel</button>
+          <button type="submit" class="btn-primary" id="submitCustomBtn" data-i18n="modalSubmit">Load token</button>
         </div>
       </form>
     </div>

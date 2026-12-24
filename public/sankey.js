@@ -2,6 +2,7 @@
 // Zero external dependencies, razor-sharp vector curves, hover tooltips & click-to-filter.
 
 import { formatCompactUsd, formatCompactTokens, formatExactUsd, escapeHtml } from "./format.js";
+import { t, getBucketLabels, translateActionLabel } from "./i18n.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -27,6 +28,7 @@ export function renderSankey(
     onSelectBucket,
     onSelectLink,
     tooltipEl,
+    lang = "en",
   } = {}
 ) {
   container.innerHTML = "";
@@ -35,8 +37,8 @@ export function renderSankey(
     container.innerHTML = `
       <div class="empty-diagram">
         <div class="empty-icon">⇄</div>
-        <p class="empty-title">Sin flujos visibles con estos filtros</p>
-        <p class="empty-sub">Probá bajar el monto mínimo, ampliar la ventana de tiempo o activar “Incluir transfers”.</p>
+        <p class="empty-title">${escapeHtml(t("sankeyEmptyTitle", null, lang))}</p>
+        <p class="empty-sub">${escapeHtml(t("sankeyEmptySub", null, lang))}</p>
       </div>`;
     return;
   }
@@ -93,7 +95,7 @@ export function renderSankey(
     viewBox: `0 0 ${width} ${height}`,
     class: "sankey-svg",
     role: "img",
-    "aria-label": "Diagrama de flujo DeFi",
+    "aria-label": t("sankeyAria", null, lang),
   });
 
   const defs = el("defs");
@@ -104,23 +106,21 @@ export function renderSankey(
     el(
       "text",
       { x: leftX + nodeWidth, y: 18, "text-anchor": "end", class: "sankey-col-title" },
-      "ORIGEN (SALIDA)"
+      t("sankeyColOrigin", null, lang)
     )
   );
   svg.appendChild(
     el(
       "text",
       { x: width / 2, y: 18, "text-anchor": "middle", class: "sankey-col-sub" },
-      mode === "net"
-        ? "Flujo neto direccional · clic en una cinta o nodo para filtrar"
-        : "Flujo bruto (entradas y salidas) · clic en una cinta o nodo para filtrar"
+      mode === "net" ? t("sankeySubNet", null, lang) : t("sankeySubGross", null, lang)
     )
   );
   svg.appendChild(
     el(
       "text",
       { x: rightX, y: 18, "text-anchor": "start", class: "sankey-col-title" },
-      "DESTINO (ENTRADA)"
+      t("sankeyColDest", null, lang)
     )
   );
 
@@ -167,6 +167,9 @@ export function renderSankey(
     const isSelected = activeLinkKey === link.key;
     const matchesBucket = activeBucket && (link.source === activeBucket || link.target === activeBucket);
     const isDimmed = hasFilter && !isSelected && !matchesBucket;
+    const srcLabel = getBucketLabels(src.id, src, lang).label;
+    const dstLabel = getBucketLabels(dst.id, dst, lang).label;
+    const actionLabel = translateActionLabel(link.label, lang);
 
     const path = el("path", {
       d,
@@ -174,7 +177,7 @@ export function renderSankey(
       class: `sankey-ribbon${isSelected ? " is-active" : ""}${isDimmed ? " is-dimmed" : ""}`,
       tabindex: "0",
       role: "button",
-      "aria-label": `${src.label} hacia ${dst.label}: ${formatCompactUsd(link.usd)}`,
+      "aria-label": `${srcLabel} ${t("sankeyTo", null, lang)} ${dstLabel}: ${formatCompactUsd(link.usd)}`,
     });
 
     const showTip = (ev) => {
@@ -182,18 +185,18 @@ export function renderSankey(
       const share = totalDisplayedUsd > 0 ? ((link.usd / totalDisplayedUsd) * 100).toFixed(1) : "0.0";
       const netNote =
         mode === "net" && link.reverseUsd > 0
-          ? `<div class="tip-meta">Bruto: ${formatCompactUsd(link.grossUsd)} vs inverso ${formatCompactUsd(link.reverseUsd)}</div>`
+          ? `<div class="tip-meta">${escapeHtml(t("sankeyTipGrossNote", { gross: formatCompactUsd(link.grossUsd), reverse: formatCompactUsd(link.reverseUsd) }, lang))}</div>`
           : "";
       tooltipEl.innerHTML = `
-        <div class="tip-title">${escapeHtml(src.label)} → ${escapeHtml(dst.label)}</div>
-        <div class="tip-badge" style="color:${link.color}">${escapeHtml(link.label)}</div>
+        <div class="tip-title">${escapeHtml(srcLabel)} → ${escapeHtml(dstLabel)}</div>
+        <div class="tip-badge" style="color:${link.color}">${escapeHtml(actionLabel)}</div>
         <div class="tip-grid">
-          <span>${mode === "net" ? "Flujo neto" : "Volumen"}</span><strong>${formatExactUsd(link.usd)}</strong>
-          <span>Tokens</span><strong>${formatCompactTokens(link.amount, symbol)}</strong>
-          <span>Transacciones</span><strong>${link.txCount} (${share}%)</strong>
+          <span>${escapeHtml(mode === "net" ? t("sankeyTipNet", null, lang) : t("sankeyTipVol", null, lang))}</span><strong>${formatExactUsd(link.usd)}</strong>
+          <span>${escapeHtml(t("sankeyTipTokens", null, lang))}</span><strong>${formatCompactTokens(link.amount, symbol)}</strong>
+          <span>${escapeHtml(t("sankeyTipTxs", null, lang))}</span><strong>${link.txCount} (${share}%)</strong>
         </div>
         ${netNote}
-        <div class="tip-hint">Clic para filtrar la tabla por este flujo</div>
+        <div class="tip-hint">${escapeHtml(t("sankeyTipHint", null, lang))}</div>
       `;
       positionTooltip(tooltipEl, ev, container);
     };
@@ -223,7 +226,7 @@ export function renderSankey(
           "text-anchor": "middle",
           class: "sankey-ribbon-label",
         },
-        `${link.label} · ${formatCompactUsd(link.usd)}`
+        `${actionLabel} · ${formatCompactUsd(link.usd)}`
       );
       linksLayer.appendChild(lbl);
     }
@@ -239,11 +242,12 @@ export function renderSankey(
       const isSelected = activeBucket === n.id;
       const linkParts = activeLinkKey ? activeLinkKey.split("->") : [];
       const isDimmed = hasFilter && !isSelected && !linkParts.includes(n.id);
+      const nLabel = getBucketLabels(n.id, n, lang).label;
       const g = el("g", {
         class: `sankey-node${isSelected ? " is-active" : ""}${isDimmed ? " is-dimmed" : ""}`,
         tabindex: "0",
         role: "button",
-        "aria-label": `${n.label}: ${formatCompactUsd(n.usd)}`,
+        "aria-label": `${nLabel}: ${formatCompactUsd(n.usd)}`,
       });
 
       g.appendChild(
@@ -262,7 +266,7 @@ export function renderSankey(
       const cy = n.y + n.h / 2;
 
       g.appendChild(
-        el("text", { x: labelX, y: cy - 2, "text-anchor": anchor, class: "sankey-node-name" }, n.label)
+        el("text", { x: labelX, y: cy - 2, "text-anchor": anchor, class: "sankey-node-name" }, nLabel)
       );
       g.appendChild(
         el(

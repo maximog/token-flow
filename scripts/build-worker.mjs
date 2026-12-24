@@ -22,6 +22,7 @@ const ASSET_FILES = [
   "index.html",
   "styles.css",
   "app.js",
+  "i18n.js",
   "auto-refresh.js",
   "sections.js",
   "rpc.js",
