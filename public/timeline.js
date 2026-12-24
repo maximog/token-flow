@@ -1,6 +1,7 @@
 // Compact Net-Pressure Activity Timeline SVG (green inflows upward, red outflows downward).
 
-import { formatCompactUsd, formatBucketLabelArg, formatTimestampArg } from "./format.js";
+import { formatCompactUsd, formatBucketLabelArg, formatTimestampArg, escapeHtml } from "./format.js";
+import { t } from "./i18n.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -13,7 +14,7 @@ function el(tag, attrs = {}, text = null) {
   return node;
 }
 
-export function renderTimeline(container, buckets, { hours = 24, tooltipEl } = {}) {
+export function renderTimeline(container, buckets, { hours = 24, tooltipEl, lang = "en" } = {}) {
   container.innerHTML = "";
   if (!buckets || !buckets.length) return;
 
@@ -38,7 +39,7 @@ export function renderTimeline(container, buckets, { hours = 24, tooltipEl } = {
     viewBox: `0 0 ${width} ${height}`,
     class: "timeline-svg",
     role: "img",
-    "aria-label": "Línea temporal de entradas y salidas",
+    "aria-label": t("timelineAria", null, lang),
   });
 
   // Zero baseline
@@ -119,10 +120,10 @@ export function renderTimeline(container, buckets, { hours = 24, tooltipEl } = {
         tooltipEl.innerHTML = `
           <div class="tip-title">${formatTimestampArg(b.start)}</div>
           <div class="tip-grid">
-            <span class="c-bull">Entradas / Compras</span><strong>${formatCompactUsd(b.inflowUsd)}</strong>
-            <span class="c-bear">Salidas / Ventas</span><strong>${formatCompactUsd(b.outflowUsd)}</strong>
-            <span>Balance neto</span><strong class="${net >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(net, { signed: true })}</strong>
-            <span>Movimientos</span><strong>${b.txCount}</strong>
+            <span class="c-bull">${escapeHtml(t("timelineTipIn", null, lang))}</span><strong>${formatCompactUsd(b.inflowUsd)}</strong>
+            <span class="c-bear">${escapeHtml(t("timelineTipOut", null, lang))}</span><strong>${formatCompactUsd(b.outflowUsd)}</strong>
+            <span>${escapeHtml(t("timelineTipNet", null, lang))}</span><strong class="${net >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(net, { signed: true })}</strong>
+            <span>${escapeHtml(t("timelineTipMoves", null, lang))}</span><strong>${b.txCount}</strong>
           </div>
         `;
         tooltipEl.classList.add("is-visible");

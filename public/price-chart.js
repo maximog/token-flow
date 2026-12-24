@@ -6,6 +6,7 @@ import {
   formatTimestampArg,
   escapeHtml,
 } from "./format.js";
+import { t } from "./i18n.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -184,6 +185,7 @@ export function renderPriceChart(
     accent = "#38bdf8",
     yDomain = null,
     onYDomainChange = null,
+    lang = "en",
   } = {}
 ) {
   container.innerHTML = "";
@@ -191,7 +193,7 @@ export function renderPriceChart(
   if (points.length < 2) {
     container.innerHTML = `
       <div class="price-empty">
-        Sin historial DEX suficiente para este intervalo (${escapeHtml(rangeId)}).
+        ${escapeHtml(t("priceNotEnough", { range: rangeId }, lang))}
       </div>`;
     return null;
   }
@@ -245,7 +247,7 @@ export function renderPriceChart(
     viewBox: `0 0 ${width} ${height}`,
     class: `price-svg${isCustomY ? " has-custom-y" : ""}`,
     role: "img",
-    "aria-label": `Gráfico de precio DEX ${series.symbol} vs ${quote} (${rangeId})`,
+    "aria-label": t("priceAxisAria", { symbol: series.symbol, quote, range: rangeId }, lang),
   });
 
   const uid = Math.random().toString(36).slice(2, 8);
@@ -343,7 +345,7 @@ export function renderPriceChart(
     el(
       "title",
       {},
-      "Arrastrá verticalmente para ajustar la escala (doble clic para Auto)"
+      t("priceYDragTitle", null, lang)
     )
   );
   yAxisG.appendChild(yAxisHit);
@@ -558,7 +560,7 @@ export function renderPriceChart(
 
     const hasSpread = Number.isFinite(pt.high) && Number.isFinite(pt.low) && Math.abs(pt.high - pt.low) > 1e-7;
     const spreadRows = hasSpread
-      ? `<span>Máx / Mín vela</span><strong>${formatDexPrice(pt.high)} / ${formatDexPrice(pt.low)}</strong>`
+      ? `<span>${escapeHtml(t("priceTipCandle", null, lang))}</span><strong>${formatDexPrice(pt.high)} / ${formatDexPrice(pt.low)}</strong>`
       : "";
 
     let refRow = "";
@@ -572,8 +574,8 @@ export function renderPriceChart(
     tooltipEl.innerHTML = `
       <div class="tip-title">${formatTimestampArg(pt.time)}</div>
       <div class="tip-grid">
-        <span>Precio DEX</span><strong>${formatDexPrice(pt.close, quote)}</strong>
-        <span>Cambio (${escapeHtml(rangeId)})</span><strong class="${deltaCls}">${sign}${Math.abs(deltaPct).toFixed(2)}%</strong>
+        <span>${escapeHtml(t("priceTipLabel", null, lang))}</span><strong>${formatDexPrice(pt.close, quote)}</strong>
+        <span>${escapeHtml(t("priceTipChange", { range: rangeId }, lang))}</span><strong class="${deltaCls}">${sign}${Math.abs(deltaPct).toFixed(2)}%</strong>
         ${spreadRows}
         ${refRow}
       </div>

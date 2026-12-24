@@ -51,6 +51,16 @@ import {
   formatRelativeTime,
   escapeHtml,
 } from "./format.js";
+import {
+  loadLang,
+  saveLang,
+  normalizeLang,
+  t,
+  getTokenSubtitle,
+  getBucketLabels,
+  translateEntityKind,
+  translateActionLabel,
+} from "./i18n.js";
 
 const CUSTOM_TOKENS_KEY = "tokenflow.customTokens.v1";
 const AUTO_REFRESH_KEY = "tokenflow.autoRefresh.v1";
@@ -64,6 +74,7 @@ function loadSavedAutoRefresh() {
 }
 
 const state = {
+  lang: loadLang(),
   tokens: loadTokenCatalog(),
   tokenId: "apyUSD",
   hours: 24,
@@ -154,6 +165,95 @@ let chartSeq = 0;
 let priceChartCtrl = null;
 const execPriceByFlowId = new Map(); // flow.id -> result | null (cached per flow leg)
 
+function tr(key, vars = null) {
+  return t(key, vars, state.lang);
+}
+
+let lastStatusKey = null;
+let lastStatusVars = null;
+let lastStatusKind = "ok";
+
+function applyStaticI18n() {
+  const lang = state.lang;
+  document.documentElement.lang = lang;
+  document.title = t("pageTitle", null, lang);
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    if (key) el.textContent = t(key, null, lang);
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-html");
+    if (key) el.innerHTML = t(key, null, lang);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-title");
+    if (key) el.title = t(key, null, lang);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-aria");
+    if (key) el.setAttribute("aria-label", t(key, null, lang));
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-placeholder");
+    if (key) el.placeholder = t(key, null, lang);
+  });
+
+  const langGroup = $("langGroup");
+  if (langGroup) {
+    langGroup.querySelectorAll("[data-lang]").forEach((btn) => {
+      const active = btn.dataset.lang === lang;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  const token = currentToken();
+  $("tokenSubtitle").textContent = getTokenSubtitle(token, lang);
+  $("holderDeltaCol").textContent = t("colChange", { window: windowLabel(state.hours) }, lang);
+
+  const blockEl = $("blockBadge");
+  if (blockEl) {
+    blockEl.textContent = state.snapshot?.latestBlock
+      ? `${t("blockLabel", null, lang)} #${state.snapshot.latestBlock.toLocaleString("en-US")}`
+      : `${t("blockLabel", null, lang)} —`;
+  }
+
+  syncAllSectionsChrome();
+  updateAutoRefreshUi(autoRefresh.getState());
+
+  if (state.snapshot && state.collapsed) {
+    const { rawTransferCount, flashLoanTxCount, collapsedHopsCount } = state.collapsed.stats;
+    setStatus(buildSnapshotStatusText(token, rawTransferCount, collapsedHopsCount, flashLoanTxCount, state.snapshot.fromCache), "ok");
+  } else if (lastStatusKey) {
+    setStatus(t(lastStatusKey, lastStatusVars, lang), lastStatusKind);
+  }
+}
+
+function buildSnapshotStatusText(token, rawTransferCount, collapsedHopsCount, flashLoanTxCount, fromCache) {
+  const numLocale = state.lang === "es" ? "es-AR" : "en-US";
+  return (
+    `${token.symbol} · ${tr("statusTransfersAnalyzed", { count: rawTransferCount.toLocaleString(numLocale) })}` +
+    (collapsedHopsCount ? ` · ${tr("statusHopsCollapsed", { count: collapsedHopsCount })}` : "") +
+    (flashLoanTxCount ? ` · ${tr("statusFlashLoans", { count: flashLoanTxCount })}` : "") +
+    (fromCache ? tr("statusCache") : "")
+  );
+}
+
+function setLanguage(lang) {
+  const next = normalizeLang(lang);
+  if (next === state.lang) return;
+  state.lang = saveLang(next);
+  applyStaticI18n();
+  renderTokenSwitcher();
+  syncPricePanelChrome();
+  if (state.snapshot && state.collapsed) {
+    renderAll();
+  } else {
+    renderPricePanel();
+  }
+}
+
 function updateAutoRefreshUi(arState) {
   const btn = $("autoRefreshBtn");
   const label = $("autoRefreshLabel");
@@ -164,17 +264,17 @@ function updateAutoRefreshUi(arState) {
   btn.setAttribute("aria-pressed", String(arState.enabled));
 
   if (!arState.enabled) {
-    label.textContent = "Auto Off";
-    btn.title = "Auto-actualización desactivada. Clic para activar cada 5 min.";
+    label.textContent = tr("autoOff");
+    btn.title = tr("autoTitleOff");
   } else if (arState.busy) {
-    label.textContent = "Auto …";
-    btn.title = "Actualizando datos on-chain…";
+    label.textContent = tr("autoBusy");
+    btn.title = tr("autoTitleBusy");
   } else if (arState.paused) {
-    label.textContent = "Auto (pausa)";
-    btn.title = "Auto-actualización pausada mientras la pestaña está en segundo plano.";
+    label.textContent = tr("autoPaused");
+    btn.title = tr("autoTitlePaused");
   } else {
     label.textContent = `Auto ${formatCountdown(arState.remainingMs)}`;
-    btn.title = "Auto-actualización cada 5 min activa (se pausa en segundo plano). Clic para desactivar.";
+    btn.title = tr("autoTitleOn");
   }
 }
 
@@ -238,7 +338,7 @@ function syncSectionChrome(id) {
   if (panel) panel.classList.toggle("is-expanded", expanded);
   if (toggleBar) toggleBar.setAttribute("aria-expanded", String(expanded));
   if (body) body.hidden = !expanded;
-  if (hint) hint.textContent = expanded ? "Minimizar" : "Expandir";
+  if (hint) hint.textContent = expanded ? tr("collapse") : tr("expand");
 }
 
 function syncAllSectionsChrome() {
@@ -611,7 +711,7 @@ function renderPricePanel() {
   if (state.priceLoading) {
     priceChartCtrl = null;
     $("priceYResetBtn").hidden = true;
-    container.innerHTML = `<div class="price-empty">Cargando precio DEX (${escapeHtml(token.symbol)} / ${escapeHtml(quote)} · ${escapeHtml(state.priceRange)})…</div>`;
+    container.innerHTML = `<div class="price-empty">${escapeHtml(tr("priceLoading", { symbol: token.symbol, quote, range: state.priceRange }))}</div>`;
     lowEl.textContent = "—";
     highEl.textContent = "—";
     refWrap.hidden = true;
@@ -678,6 +778,7 @@ function renderPricePanel() {
     tooltipEl: $("priceTooltip"),
     accent: token.accent || "#38bdf8",
     yDomain: state.priceYDomain,
+    lang: state.lang,
     onYDomainChange: (dom) => {
       state.priceYDomain = dom;
       state.priceYDomainKey = dom ? seriesKey : null;
@@ -716,12 +817,15 @@ async function loadAndRenderPriceChart({ forceRefresh = false } = {}) {
     if (mySeq !== chartSeq) return;
     console.error(err);
     state.priceLoading = false;
-    state.priceError = `No se pudo cargar el precio DEX: ${err?.message || err}`;
+    state.priceError = tr("priceLoadError", { err: err?.message || err });
     renderPricePanel();
   }
 }
 
-function setStatus(text, kind = "ok") {
+function setStatus(text, kind = "ok", key = null, vars = null) {
+  lastStatusKey = key;
+  lastStatusVars = vars;
+  lastStatusKind = kind;
   $("statusText").textContent = text;
   const dot = $("statusDot");
   dot.classList.toggle("is-loading", kind === "loading");
@@ -772,7 +876,7 @@ function renderTokenSwitcher() {
   const addBtn = document.createElement("button");
   addBtn.type = "button";
   addBtn.className = "token-btn token-btn-add";
-  addBtn.title = "Agregar otro token ERC-20";
+  addBtn.title = tr("addTokenTitle");
   addBtn.textContent = "+ ERC-20";
   addBtn.addEventListener("click", openCustomModal);
   wrap.appendChild(addBtn);
@@ -782,16 +886,21 @@ async function loadAndRender({ forceRefresh = false } = {}) {
   const mySeq = ++loadSeq;
   const token = currentToken();
   syncHash();
-  $("tokenSubtitle").textContent = token.subtitle || "Flujos DeFi on-chain";
+  $("tokenSubtitle").textContent = getTokenSubtitle(token, state.lang);
   $("flowTokenLabel").textContent = token.symbol;
   $("tokenExplorerLink").href = `${CHAIN.explorer}/token/${token.address}`;
-  $("holderDeltaCol").textContent = `Cambio (${windowLabel(state.hours)})`;
+  $("holderDeltaCol").textContent = tr("colChange", { window: windowLabel(state.hours) });
   $("kpiDexWindow").textContent = windowLabel(state.hours);
 
   setError(null);
   state.loading = true;
   autoRefresh.markRefreshed();
-  setStatus(`Consultando ${token.symbol} (${windowLabel(state.hours)})…`, "loading");
+  setStatus(
+    tr("statusQuerying", { symbol: token.symbol, window: windowLabel(state.hours) }),
+    "loading",
+    "statusQuerying",
+    { symbol: token.symbol, window: windowLabel(state.hours) }
+  );
 
   try {
     const [snapshot, redemptions] = await Promise.all([
@@ -819,15 +928,12 @@ async function loadAndRender({ forceRefresh = false } = {}) {
       dynamicEntities: snapshot.dynamicEntities,
     });
 
-    $("blockBadge").textContent = `Bloque #${snapshot.latestBlock.toLocaleString("en-US")}`;
+    $("blockBadge").textContent = `${tr("blockLabel")} #${snapshot.latestBlock.toLocaleString("en-US")}`;
     $("updatedBadge").textContent = formatTimestampArg(snapshot.latestTs);
 
     const { rawTransferCount, flashLoanTxCount, collapsedHopsCount } = state.collapsed.stats;
     setStatus(
-      `${token.symbol} · ${rawTransferCount.toLocaleString("es-AR")} transfers analizados` +
-        (collapsedHopsCount ? ` · ${collapsedHopsCount} saltos de router colapsados` : "") +
-        (flashLoanTxCount ? ` · ${flashLoanTxCount} flash loans filtrados` : "") +
-        (snapshot.fromCache ? " (cache)" : ""),
+      buildSnapshotStatusText(token, rawTransferCount, collapsedHopsCount, flashLoanTxCount, snapshot.fromCache),
       "ok"
     );
 
@@ -835,8 +941,8 @@ async function loadAndRender({ forceRefresh = false } = {}) {
   } catch (err) {
     if (mySeq !== loadSeq) return;
     console.error(err);
-    setStatus("Error al consultar Ethereum RPC", "error");
-    setError(`No se pudieron cargar los datos on-chain: ${err?.message || err}. Probá actualizar en unos segundos.`);
+    setStatus(tr("statusRpcError"), "error", "statusRpcError");
+    setError(tr("errorLoadOnchain", { err: err?.message || err }));
   } finally {
     if (mySeq === loadSeq) {
       state.loading = false;
@@ -900,6 +1006,7 @@ function renderAll() {
     activeBucket: state.activeBucket,
     activeLinkKey: state.activeLinkKey,
     tooltipEl: $("sankeyTooltip"),
+    lang: state.lang,
     onSelectBucket: (bucketId) => {
       state.activeLinkKey = null;
       state.activeBucket = bucketId;
@@ -924,6 +1031,7 @@ function renderAll() {
   renderTimeline($("timelineContainer"), timelineBuckets, {
     hours: state.hours,
     tooltipEl: $("timelineTooltip"),
+    lang: state.lang,
   });
 
   renderMovesTable(tableFlows, token);
@@ -932,15 +1040,25 @@ function renderAll() {
 
   $("movesCount").textContent = String(tableFlows.length);
   $("holdersCount").textContent = String(supply.topHolders.length);
-  $("detailMovesBadge").textContent = `${tableFlows.length} mov${tableFlows.length === 1 ? "" : "s"}`;
-  $("detailHoldersBadge").textContent = `${supply.topHolders.length} holder${supply.topHolders.length === 1 ? "" : "s"}`;
+  $("detailMovesBadge").textContent =
+    tableFlows.length === 1
+      ? tr("movesBadgeOne", { count: tableFlows.length })
+      : tr("movesBadgeMany", { count: tableFlows.length });
+  $("detailHoldersBadge").textContent =
+    supply.topHolders.length === 1
+      ? tr("holdersBadgeOne", { count: supply.topHolders.length })
+      : tr("holdersBadgeMany", { count: supply.topHolders.length });
 
   const flowSummaryEl = $("flowSummaryBadge");
-  flowSummaryEl.textContent = `${state.flowMode === "net" ? "Neto" : "Bruto"} · ${formatCompactUsd(sankeyData.totalDisplayedUsd)}`;
+  flowSummaryEl.textContent = `${state.flowMode === "net" ? tr("flowSummaryNet") : tr("flowSummaryGross")} · ${formatCompactUsd(sankeyData.totalDisplayedUsd)}`;
   flowSummaryEl.hidden = false;
   $("flowFilterBadge").hidden = !(state.activeBucket || state.activeLinkKey);
 
-  $("footerStats").textContent = `${token.symbol} · ${formatCompactTokens(snap.totalSupply)} supply · precio ref. ${formatExactUsd(snap.priceUsd)}`;
+  $("footerStats").textContent = tr("footerStats", {
+    symbol: token.symbol,
+    supply: formatCompactTokens(snap.totalSupply),
+    price: formatExactUsd(snap.priceUsd),
+  });
 }
 
 function renderKpis(kpis, supply, snap) {
@@ -950,36 +1068,37 @@ function renderKpis(kpis, supply, snap) {
   $("kpiSupplyTokens").textContent = formatCompactTokens(supply.totalSupply, tok.symbol);
   $("kpiPriceMeta").textContent = snap.sharePrice
     ? `1 ${tok.symbol} = ${snap.sharePrice.toFixed(4)} ${tok.underlyingSymbol || "USD"}`
-    : `Ref. ${formatExactUsd(snap.priceUsd)}`;
+    : `${tr("kpiRef")} ${formatExactUsd(snap.priceUsd)}`;
 
   const dexEl = $("kpiDexNet");
   dexEl.textContent = formatCompactUsd(kpis.dexNetUsd, { signed: true });
   dexEl.title = formatExactUsd(kpis.dexNetUsd, { signed: true });
   dexEl.className = `kpi-value ${kpis.dexNetUsd > 0 ? "c-bull" : kpis.dexNetUsd < 0 ? "c-bear" : ""}`;
   $("kpiDexSplit").innerHTML =
-    `<span class="c-bull">Compras ${formatCompactUsd(kpis.dexBuyUsd)}</span> · ` +
-    `<span class="c-bear">Ventas ${formatCompactUsd(kpis.dexSellUsd)}</span>`;
+    `<span class="c-bull">${escapeHtml(tr("kpiBuys"))} ${formatCompactUsd(kpis.dexBuyUsd)}</span> · ` +
+    `<span class="c-bear">${escapeHtml(tr("kpiSells"))} ${formatCompactUsd(kpis.dexSellUsd)}</span>`;
 
   $("kpiDefiUsd").textContent = formatCompactUsd(supply.defiLockedTokens * snap.priceUsd);
-  $("kpiDefiShare").textContent = `${formatPct(supply.defiLockedShare)} del supply`;
+  $("kpiDefiShare").textContent = tr("kpiOfSupply", { pct: formatPct(supply.defiLockedShare) });
   const pNet = kpis.protocolNetUsd;
   $("kpiDefiDelta").innerHTML =
-    `Flujo neto protocolos (${windowLabel(state.hours)}): ` +
+    `${escapeHtml(tr("kpiNetProtocolFlow", { window: windowLabel(state.hours) }))} ` +
     `<strong class="${pNet >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(pNet, { signed: true })}</strong>`;
 
-  $("kpiThresholdLabel").textContent = state.minUsd > 0 ? `≥ ${formatCompactUsd(state.minUsd)}` : "Todos";
+  $("kpiThresholdLabel").textContent = state.minUsd > 0 ? `≥ ${formatCompactUsd(state.minUsd)}` : tr("minAll");
   $("kpiVolUsd").textContent = formatCompactUsd(kpis.totalVolumeUsd);
-  $("kpiTxMeta").textContent = `${kpis.txCount} txs · ${kpis.eventCount} flujos`;
+  $("kpiTxMeta").textContent = tr("kpiTxsFlows", { txs: kpis.txCount, events: kpis.eventCount });
 }
 
 function renderSupplySection(supply, token) {
   const summaryEl = $("supplySummaryBadge");
   const topEl = $("supplyTopBadge");
-  summaryEl.textContent = `${formatPct(supply.defiLockedShare)} en DeFi`;
+  summaryEl.textContent = tr("supplyInDefiBadge", { pct: formatPct(supply.defiLockedShare) });
   summaryEl.hidden = false;
   if (supply.segments.length) {
     const top = supply.segments[0];
-    topEl.textContent = `${top.shortLabel} ${formatPct(top.share)}`;
+    const topLabels = getBucketLabels(top.id, top, state.lang);
+    topEl.textContent = `${topLabels.shortLabel} ${formatPct(top.share)}`;
     topEl.hidden = false;
   } else {
     topEl.hidden = true;
@@ -992,12 +1111,13 @@ function renderSupplySection(supply, token) {
   cards.innerHTML = "";
 
   for (const seg of supply.segments) {
+    const segLabels = getBucketLabels(seg.id, seg, state.lang);
     const pct = Math.max(0.4, seg.share * 100);
     const segEl = document.createElement("div");
     segEl.className = `supply-seg${state.activeBucket && state.activeBucket !== seg.id ? " is-dimmed" : ""}`;
     segEl.style.width = `${pct}%`;
     segEl.style.background = seg.color;
-    segEl.setAttribute("title", `${seg.label}: ${formatCompactUsd(seg.usdValue)} (${formatPct(seg.share)})`);
+    segEl.setAttribute("title", `${segLabels.label}: ${formatCompactUsd(seg.usdValue)} (${formatPct(seg.share)})`);
 
     segEl.addEventListener("mousemove", (ev) => {
       const topList = seg.topEntities
@@ -1005,12 +1125,12 @@ function renderSupplySection(supply, token) {
         .map((e) => `<span>${escapeHtml(e.label)}</span><strong>${formatCompactTokens(e.balance)}</strong>`)
         .join("");
       tip.innerHTML = `
-        <div class="tip-title">${escapeHtml(seg.label)}</div>
+        <div class="tip-title">${escapeHtml(segLabels.label)}</div>
         <div class="tip-grid">
-          <span>Posición actual</span><strong>${formatExactUsd(seg.usdValue)}</strong>
-          <span>Tokens</span><strong>${formatCompactTokens(seg.balance, token.symbol)}</strong>
-          <span>% del supply</span><strong>${formatPct(seg.share)}</strong>
-          <span>Cambio (${windowLabel(state.hours)})</span><strong class="${seg.deltaUsd >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(seg.deltaUsd, { signed: true })}</strong>
+          <span>${escapeHtml(tr("supplyTipCurrent"))}</span><strong>${formatExactUsd(seg.usdValue)}</strong>
+          <span>${escapeHtml(tr("supplyTipTokens"))}</span><strong>${formatCompactTokens(seg.balance, token.symbol)}</strong>
+          <span>${escapeHtml(tr("supplyTipShare"))}</span><strong>${formatPct(seg.share)}</strong>
+          <span>${escapeHtml(tr("supplyTipChange", { window: windowLabel(state.hours) }))}</span><strong class="${seg.deltaUsd >= 0 ? "c-bull" : "c-bear"}">${formatCompactUsd(seg.deltaUsd, { signed: true })}</strong>
           ${topList}
         </div>
       `;
@@ -1031,11 +1151,11 @@ function renderSupplySection(supply, token) {
     const hasDelta = Math.abs(seg.deltaUsd) >= 500;
     const deltaHtml = hasDelta
       ? `<span class="delta-pill ${seg.deltaUsd > 0 ? "is-pos" : "is-neg"}">${formatCompactUsd(seg.deltaUsd, { signed: true })}</span>`
-      : `<span class="c-muted">sin cambio</span>`;
+      : `<span class="c-muted">${escapeHtml(tr("supplyNoChange"))}</span>`;
 
     card.innerHTML = `
       <div class="supply-card-head">
-        <span class="supply-card-name"><i class="swatch" style="background:${seg.color}"></i>${escapeHtml(seg.shortLabel)}</span>
+        <span class="supply-card-name"><i class="swatch" style="background:${seg.color}"></i>${escapeHtml(segLabels.shortLabel)}</span>
         <span class="supply-card-pct">${formatPct(seg.share)}</span>
       </div>
       <div class="supply-card-val" title="${formatExactUsd(seg.usdValue)}">${formatCompactUsd(seg.usdValue)}</div>
@@ -1061,10 +1181,13 @@ function renderActiveFilterBanner() {
   const txt = $("activeFilterText");
   if (state.activeLinkKey) {
     const [src, dst] = state.activeLinkKey.split("->");
-    txt.textContent = `Filtrando por flujo: ${BUCKETS[src]?.label || src} ↔ ${BUCKETS[dst]?.label || dst}`;
+    const srcLabel = getBucketLabels(src, BUCKETS[src], state.lang).label;
+    const dstLabel = getBucketLabels(dst, BUCKETS[dst], state.lang).label;
+    txt.textContent = tr("flowFilteringLink", { src: srcLabel, dst: dstLabel });
     bar.hidden = false;
   } else if (state.activeBucket) {
-    txt.textContent = `Filtrando por protocolo: ${BUCKETS[state.activeBucket]?.label || state.activeBucket}`;
+    const bucketLabel = getBucketLabels(state.activeBucket, BUCKETS[state.activeBucket], state.lang).label;
+    txt.textContent = tr("flowFilteringBucket", { bucket: bucketLabel });
     bar.hidden = false;
   } else {
     bar.hidden = true;
@@ -1076,12 +1199,13 @@ function formatExecPriceCell(flow, token) {
     return `<span class="c-muted">—</span>`;
   }
   if (!execPriceByFlowId.has(flow.id)) {
-    return `<span class="c-muted" title="Leyendo receipt on-chain…">…</span>`;
+    return `<span class="c-muted" title="${escapeHtml(tr("execPricePending"))}">…</span>`;
   }
   const info = execPriceByFlowId.get(flow.id);
   if (!info) return `<span class="c-muted">—</span>`;
   if (info.kind === "lp") {
-    return `<span class="lp-pill" title="Movimiento de liquidez (${formatCompactTokens(info.quoteAmount, info.quoteSymbol)})">${escapeHtml(info.label)}</span>`;
+    const lpLabel = translateActionLabel(info.label, state.lang);
+    return `<span class="lp-pill" title="${escapeHtml(tr("execPriceLpTitle", { quote: formatCompactTokens(info.quoteAmount, info.quoteSymbol) }))}">${escapeHtml(lpLabel)}</span>`;
   }
   const priceStr = `${info.price.toFixed(4)} ${escapeHtml(info.quoteSymbol)}`;
   const tip = `${formatExactTokens(info.quoteAmount, info.quoteSymbol)} / ${formatExactTokens(flow.amount, token.symbol)}`;
@@ -1089,7 +1213,7 @@ function formatExecPriceCell(flow, token) {
   if (Number.isFinite(info.diffPct)) {
     const sign = info.diffPct > 0 ? "+" : "−";
     const cls = info.diffPct < -0.05 ? "c-bear" : info.diffPct > 0.05 ? "c-bull" : "c-muted";
-    const refTag = token.priceMode === "erc4626" ? " vs fair" : "";
+    const refTag = token.priceMode === "erc4626" ? tr("execPriceFairTag") : "";
     subHtml = `<span class="price-sub ${cls}">${sign}${Math.abs(info.diffPct).toFixed(2)}%${refTag}</span>`;
   }
   return `<div class="price-main" title="${escapeHtml(tip)}">${priceStr}</div>${subHtml}`;
@@ -1138,7 +1262,7 @@ function renderMovesTable(flows, token) {
   const tbody = $("movesBody");
   const footer = $("movesFooter");
   if (!flows.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">No hay movimientos que coincidan con el filtro actual.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">${escapeHtml(tr("movesEmpty"))}</td></tr>`;
     footer.innerHTML = "";
     return;
   }
@@ -1148,15 +1272,19 @@ function renderMovesTable(flows, token) {
     .map((f) => {
       const fromColor = BUCKETS[f.fromBucket]?.color || "#94a3b8";
       const toColor = BUCKETS[f.toBucket]?.color || "#94a3b8";
-      const hopsBadge = f.hopsCollapsed > 0 ? `<span class="hops-tag" title="${f.hopsCollapsed} saltos de router/contrato colapsados">-${f.hopsCollapsed}h</span>` : "";
+      const actionLabel = translateActionLabel(f.actionLabel, state.lang);
+      const hopsBadge =
+        f.hopsCollapsed > 0
+          ? `<span class="hops-tag" title="${escapeHtml(tr("hopsCollapsedTitle", { count: f.hopsCollapsed }))}">-${f.hopsCollapsed}h</span>`
+          : "";
       return `
         <tr>
           <td title="${formatTimestampArg(f.timestamp)}">
-            <div>${formatRelativeTime(f.timestamp)}</div>
+            <div>${formatRelativeTime(f.timestamp, undefined, state.lang)}</div>
             <span class="entity-sub">${formatTimestampArg(f.timestamp)}</span>
           </td>
           <td>
-            <span class="action-badge tone-${f.tone}">${escapeHtml(f.actionLabel)}</span>
+            <span class="action-badge tone-${f.tone}">${escapeHtml(actionLabel)}</span>
           </td>
           <td>
             <a class="entity-link" href="${CHAIN.explorer}/address/${f.from}" target="_blank" rel="noopener">
@@ -1182,13 +1310,15 @@ function renderMovesTable(flows, token) {
     .join("");
 
   if (flows.length > state.showLimit) {
-    footer.innerHTML = `<span>Mostrando ${slice.length} de ${flows.length} movimientos</span><button type="button" class="btn-ghost" id="showMoreBtn">Mostrar más (+100)</button>`;
+    footer.innerHTML = `<span>${escapeHtml(tr("movesShowingOf", { shown: slice.length, total: flows.length }))}</span><button type="button" class="btn-ghost" id="showMoreBtn">${escapeHtml(tr("movesShowMore"))}</button>`;
     $("showMoreBtn").addEventListener("click", () => {
       state.showLimit += 100;
       renderAll();
     });
   } else {
-    footer.innerHTML = `<span>Mostrando ${flows.length} movimiento${flows.length === 1 ? "" : "s"}</span>`;
+    footer.innerHTML = `<span>${escapeHtml(
+      flows.length === 1 ? tr("movesShowingOne", { total: flows.length }) : tr("movesShowingMany", { total: flows.length })
+    )}</span>`;
   }
 
   // Progressively resolve exact DEX execution prices from tx receipts in background batches
@@ -1204,7 +1334,7 @@ function renderHoldersTable(holders, token) {
     : holders;
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No hay posiciones grandes registradas para este filtro.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(tr("holdersEmpty"))}</td></tr>`;
     return;
   }
 
@@ -1215,6 +1345,7 @@ function renderHoldersTable(holders, token) {
       const deltaCell = hasDelta
         ? `<span class="${h.deltaUsd > 0 ? "c-bull" : "c-bear"}" title="${formatExactUsd(h.deltaUsd, { signed: true })}">${formatCompactUsd(h.deltaUsd, { signed: true })}</span>`
         : `<span class="c-muted">—</span>`;
+      const kindLabel = translateEntityKind(h.kind, state.lang);
       return `
         <tr>
           <td class="c-muted">${i + 1}</td>
@@ -1224,7 +1355,7 @@ function renderHoldersTable(holders, token) {
               <span>${escapeHtml(h.label)}<span class="entity-sub">${h.address}</span></span>
             </a>
           </td>
-          <td><span class="kind-pill">${escapeHtml(h.kind)}</span></td>
+          <td><span class="kind-pill">${escapeHtml(kindLabel)}</span></td>
           <td class="num" title="${formatExactTokens(h.balance, token.symbol)}">${formatCompactTokens(h.balance, token.symbol)}</td>
           <td class="num" title="${formatExactUsd(h.usdValue)}"><strong>${formatCompactUsd(h.usdValue)}</strong></td>
           <td class="share-cell">
@@ -1261,7 +1392,7 @@ function renderRedemptionsPanel(token) {
   const rateBadge = $("redRateBadge");
 
   if (!data) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No se pudieron cargar las redenciones primarias. Probá actualizar.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(tr("redLoadError"))}</td></tr>`;
     burnsStrip.hidden = true;
     summaryBadge.hidden = true;
     rateBadge.hidden = true;
@@ -1291,15 +1422,15 @@ function renderRedemptionsPanel(token) {
     $("redKpiRate").textContent = `${s.latestRate.toFixed(4)} USDC`;
     const disc = s.latestDiscountPct;
     $("redKpiDiscount").innerHTML =
-      `Descuento: <strong class="${disc > 0 ? "c-bear" : "c-bull"}">${disc > 0 ? "−" : "+"}${Math.abs(disc).toFixed(2)}%</strong> · ${formatRelativeTime(s.latestTimestamp)}`;
+      `${escapeHtml(tr("redKpiDiscount"))} <strong class="${disc > 0 ? "c-bear" : "c-bull"}">${disc > 0 ? "−" : "+"}${Math.abs(disc).toFixed(2)}%</strong> · ${formatRelativeTime(s.latestTimestamp, undefined, state.lang)}`;
   } else {
     $("redKpiRate").textContent = "—";
-    $("redKpiDiscount").textContent = "Sin liquidaciones emparejadas";
+    $("redKpiDiscount").textContent = tr("redKpiNoSettled");
   }
 
   $("redKpiDeskApx").textContent = formatCompactTokens(data.deskApxBalance, "apxUSD");
   $("redKpiDeskApx").title = formatExactTokens(data.deskApxBalance, "apxUSD");
-  $("redKpiDeskUsdc").textContent = `USDC disponible: ${formatCompactUsd(data.deskUsdcBalance)}`;
+  $("redKpiDeskUsdc").textContent = tr("redKpiDeskUsdc", { val: formatCompactUsd(data.deskUsdcBalance) });
 
   const lastBurn = data.recentBurns?.[0];
   if (lastBurn) {
@@ -1307,11 +1438,11 @@ function renderRedemptionsPanel(token) {
     $("redKpiBurnSub").innerHTML = `<a class="inline-link" href="${CHAIN.explorer}/tx/${lastBurn.txHash}" target="_blank" rel="noopener">${formatTimestampArg(lastBurn.timestamp)} ↗</a>`;
   } else {
     $("redKpiBurn").textContent = "—";
-    $("redKpiBurnSub").textContent = "Sin quemas recientes";
+    $("redKpiBurnSub").textContent = tr("redKpiNoBurns");
   }
 
   if (!paired.items.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No se encontraron redenciones ≥ ${formatCompactTokens(state.redemptionMinApx, "apxUSD")} en el historial reciente.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(tr("redEmpty", { min: formatCompactTokens(state.redemptionMinApx, "apxUSD") }))}</td></tr>`;
   } else {
     tbody.innerHTML = paired.items
       .slice(0, 25)
@@ -1320,8 +1451,8 @@ function renderRedemptionsPanel(token) {
           r.status === "settled"
             ? `<a class="tx-link" href="${CHAIN.explorer}/tx/${r.usdcTxHash}" target="_blank" rel="noopener" title="${formatExactUsd(r.usdcAmount)}"><strong>${formatCompactUsd(r.usdcAmount)}</strong> ↗</a>`
             : r.status === "pending"
-              ? `<span class="status-pending">Pendiente pago</span>`
-              : `<span class="c-muted" title="Sin pago USDC emparejado en el desk (posible liquidación off-chain o en otra tx)">Sin par USDC</span>`;
+              ? `<span class="status-pending">${escapeHtml(tr("redPending"))}</span>`
+              : `<span class="c-muted" title="${escapeHtml(tr("redUnmatchedTitle"))}">${escapeHtml(tr("redUnmatched"))}</span>`;
         const rateCell = Number.isFinite(r.rate) ? `${r.rate.toFixed(4)}` : "—";
         const discCell = Number.isFinite(r.discountPct)
           ? `<span class="${r.discountPct > 0 ? "c-bear" : "c-bull"}">${r.discountPct > 0 ? "−" : "+"}${Math.abs(r.discountPct).toFixed(2)}%</span>`
@@ -1329,7 +1460,7 @@ function renderRedemptionsPanel(token) {
         return `
           <tr>
             <td title="${formatTimestampArg(r.apxTimestamp)}">
-              <div>${formatRelativeTime(r.apxTimestamp)}</div>
+              <div>${formatRelativeTime(r.apxTimestamp, undefined, state.lang)}</div>
               <span class="entity-sub">${formatTimestampArg(r.apxTimestamp)}</span>
             </td>
             <td>
@@ -1352,7 +1483,7 @@ function renderRedemptionsPanel(token) {
   if (data.recentBurns?.length) {
     burnsStrip.hidden = false;
     burnsStrip.innerHTML =
-      `<span>Quemas periódicas (Treasury Safe):</span>` +
+      `<span>${escapeHtml(tr("redBurnsLabel"))}</span>` +
       data.recentBurns
         .map(
           (b) =>
@@ -1432,6 +1563,12 @@ function bindEvents() {
     } catch {
       // ignore storage errors
     }
+  });
+
+  $("langGroup")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-lang]");
+    if (!btn) return;
+    setLanguage(btn.dataset.lang);
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -1544,7 +1681,7 @@ function bindEvents() {
     const submitBtn = $("submitCustomBtn");
     errEl.hidden = true;
     submitBtn.disabled = true;
-    submitBtn.textContent = "Verificando…";
+    submitBtn.textContent = tr("modalVerifying");
     try {
       const meta = await fetchCustomTokenMeta($("customAddressInput").value);
       saveCustomToken(meta);
@@ -1560,11 +1697,11 @@ function bindEvents() {
       loadAndRender({ forceRefresh: true });
       if (isSectionExpanded("price")) loadAndRenderPriceChart({ forceRefresh: true });
     } catch (err) {
-      errEl.textContent = err?.message || "No se pudo leer el token ERC-20";
+      errEl.textContent = err?.message || tr("modalErrorDefault");
       errEl.hidden = false;
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = "Cargar token";
+      submitBtn.textContent = tr("modalSubmit");
     }
   });
 }
@@ -1584,6 +1721,7 @@ function switchTab(tab) {
 // Init
 parseInitialHash();
 $("windowGroup").querySelectorAll(".pill").forEach((p) => p.classList.toggle("is-active", Number(p.dataset.hours) === state.hours));
+applyStaticI18n();
 renderTokenSwitcher();
 applySectionOrder();
 syncAllSectionsChrome();
